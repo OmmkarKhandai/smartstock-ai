@@ -1,0 +1,41 @@
+"""Application configuration, loaded from environment variables.
+
+Values come from the process environment, falling back to the repo-root
+`.env` file for local development. Nothing is hardcoded; secrets live only
+in `.env` (which is gitignored).
+"""
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# config.py -> core -> app -> backend -> <repo root>
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    """Typed settings sourced from the environment / .env file."""
+
+    model_config = SettingsConfigDict(
+        env_file=_REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    postgres_user: str
+    postgres_password: str
+    postgres_db: str
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+
+    @property
+    def database_url(self) -> str:
+        """SQLAlchemy connection URL for Postgres (psycopg2 driver)."""
+        return (
+            f"postgresql+psycopg2://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+
+# Single shared settings instance imported across the app.
+settings = Settings()
