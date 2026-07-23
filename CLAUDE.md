@@ -21,11 +21,13 @@ vision. **All hardware is simulated — there are no physical devices.**
 smartstock-ai/            <- the actual git repo (this folder)
   backend/                FastAPI app (feature-based)
     app/
-      core/               config + database connection
-      features/<feature>/ one folder per feature (e.g. health/)
+      core/               config + database connection + Base + mixins
+      features/<feature>/ one folder per feature (models/schemas/router)
+    alembic/               migration environment (env.py, versions/)
     tests/                pytest tests
     requirements.txt      pinned dependencies
     pytest.ini            pytest config
+    alembic.ini            Alembic config (DB URL set dynamically in env.py)
   frontend/               React + TS (not started)
   simulator/              hardware simulator (not started, M5)
   ml/                     ML models (not started, M6+)
@@ -66,7 +68,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 
 **Do not add features or dependencies beyond the current milestone.**
 
-## Current status — M1 complete
+## Current status — M2 complete
 Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 
 **M1 (project skeleton) is done.** What now exists:
@@ -75,8 +77,8 @@ Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 - FastAPI app under `backend/app/`:
   - `core/config.py` — settings loaded from env / `.env`, builds the
     Postgres connection URL. Nothing hardcoded.
-  - `core/database.py` — SQLAlchemy engine, session factory, and the
-    `get_db` request dependency.
+  - `core/database.py` — SQLAlchemy engine, session factory, the
+    `get_db` request dependency, and the shared `Base` declarative class.
   - `features/health/router.py` — `GET /health` runs `SELECT 1` and
     returns `{"status": "ok"}`, so it verifies the DB connection.
   - `main.py` — thin app entrypoint that wires up feature routers.
@@ -84,8 +86,46 @@ Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 - `backend/tests/test_health.py` — passing pytest for `/health`.
 - `.gitignore`, `.env` (gitignored), `.env.example`.
 
-Next up: **M2 (data layer)** — the schema described in the
-architecture rules, with Alembic migrations.
+**M2 (data layer) is done.** What now exists:
+- `core/mixins.py` — `UUIDPrimaryKeyMixin`, `CreatedAtMixin`,
+  `TimestampMixin`, `TenantScopedMixin`, reused across all 12 models.
+- All 12 tables as SQLAlchemy models, one feature folder per domain:
+  - `features/tenants/models.py` — `Tenant`
+  - `features/users/models.py` — `User` (schema only; auth logic is M3)
+  - `features/sites/models.py` — `Site`
+  - `features/machines/models.py` — `Machine` (type enum + config JSONB,
+    ADR-001), `StoragePosition` (self-referencing `parent_position_id`,
+    ADR-002)
+  - `features/products/models.py` — `Product` (unique per
+    `(tenant_id, barcode)` and `(tenant_id, sku)`), `Batch`
+  - `features/inventory/models.py` — `Stock`, `Transaction` (insert-only),
+    `StockMovement` (insert-only, ADR-002)
+  - `features/sensors/models.py` — `SensorReading` (insert-only)
+  - `features/alerts/models.py` — `Alert`
+- Alembic configured under `backend/alembic/`; connection URL is read
+  from `app.core.config.settings` in `env.py`, never hardcoded in
+  `alembic.ini`. Initial migration
+  (`alembic/versions/a2e4c708186a_initial_schema.py`) creates all 12
+  tables with FKs, indexes on every foreign key, and the unique
+  constraints above.
+- CRUD endpoints for **tenants, sites, machines** only (per M2 scope):
+  - `POST/GET /tenants`, `GET/PATCH/DELETE /tenants/{tenant_id}`
+  - `sites` and `machines` are nested under
+    `/tenants/{tenant_id}/sites` and `/tenants/{tenant_id}/machines` —
+    there is no auth/session yet (M3), so tenant scoping is enforced
+    structurally via the URL path instead. Revisit this once M3 adds
+    a JWT/session-derived tenant context.
+  - Creating a machine validates that its `site_id` belongs to the
+    same tenant (400 if not) — the one piece of cross-table integrity
+    a database FK can't express on its own.
+- `backend/tests/conftest.py` — `client`/`db_session` fixtures wrap
+  each test in a transaction that's rolled back afterward, so CRUD
+  tests write real rows to the real database without leaving any
+  behind.
+- Tests for tenant, site, and machine CRUD in
+  `backend/tests/test_{tenants,sites,machines}.py`.
+
+Next up: **M3 (auth + RBAC)**.
 
 ## Development setup
 
@@ -121,11 +161,24 @@ uvicorn app.main:app --reload  # http://localhost:8000/health
 > `sudo apt update && sudo apt install -y python3.12-venv`.
 
 ### Run the tests
-Postgres must be running (the health test hits the database):
+Postgres must be running (the health test hits the database, and CRUD
+tests write/roll back real rows):
 ```bash
 cd backend
 source .venv/bin/activate
 pytest -v
+```
+
+### Database migrations (Alembic)
+Postgres must be running.
+```bash
+cd backend
+source .venv/bin/activate
+
+alembic upgrade head                          # apply all migrations
+alembic revision --autogenerate -m "message"  # generate a new migration after model changes
+alembic check                                 # verify models match the latest migration (no drift)
+alembic downgrade -1                          # roll back one migration
 ```
 
 ## Conventions
