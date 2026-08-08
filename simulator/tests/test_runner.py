@@ -7,6 +7,7 @@ server; the real API is covered by the backend's own suite and by the
 end-to-end run.
 """
 
+import datetime
 import random
 
 import pytest
@@ -39,6 +40,7 @@ class FakeClient:
         self.transactions: list[tuple[str, int, str | None]] = []
         self.movements: list[tuple[str, str, int]] = []
         self.reading_batches: list[int] = []
+        self.occurred_at_seen: list[object] = []
 
     # --- reads ---
 
@@ -73,7 +75,9 @@ class FakeClient:
         transaction_type,
         quantity,
         batch_id=None,
+        occurred_at=None,
     ):
+        self.occurred_at_seen.append(occurred_at)
         key = (storage_position_id, product_id, batch_id)
         new_level = self.stock.get(key, 0) + quantity
         if new_level < 0:
@@ -210,6 +214,20 @@ def test_a_shelf_reports_its_weight_because_stock_is_known():
 
     # shelf: temperature + weight, warehouse: temperature + humidity.
     assert all(count == 4 for count in fake.reading_batches)
+
+
+def test_sales_carry_the_simulated_moment_not_the_wall_clock():
+    """Otherwise a simulated week lands inside a few seconds of real time."""
+    fake, world = make_world()
+    config = SimulationConfig(ticks=30, tick_minutes=60)
+
+    run_simulation(fake, world, config)
+
+    stamped = [m for m in fake.occurred_at_seen if m is not None]
+    assert stamped, "expected sales to be stamped with simulated time"
+    # The stamps must span the simulated run, not one instant.
+    assert max(stamped) - min(stamped) > datetime.timedelta(hours=10)
+    assert min(stamped) >= config.resolved_start()
 
 
 def test_sales_are_recorded_as_negative_deltas():

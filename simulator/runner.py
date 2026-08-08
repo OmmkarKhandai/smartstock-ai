@@ -78,6 +78,7 @@ def run_simulation(
                     client, world, device, plan, moment, config, stats
                 )
 
+
             readings.extend(
                 {
                     "machine_id": device.machine_id,
@@ -119,7 +120,7 @@ def _serve_demand(
 
     sold = min(demand, available)
     if sold:
-        _record_sales(client, device, plan, rows, sold)
+        _record_sales(client, device, plan, rows, sold, moment)
         stats.sold += sold
     if demand > sold:
         # Demand that arrived with nothing to sell. Tracking it is the
@@ -129,7 +130,7 @@ def _serve_demand(
 
     remaining = available - sold
     if remaining <= config.restock_threshold:
-        moved = _restock(client, world, device, plan, config, stats)
+        moved = _restock(client, world, device, plan, config, stats, moment)
         remaining += moved
 
     return sold, remaining
@@ -153,6 +154,7 @@ def _record_sales(
     plan: ProductPlan,
     rows: dict[str | None, int],
     total: int,
+    moment: datetime.datetime,
 ) -> None:
     """Post sale transactions, draining batches earliest-expiry first."""
     remaining = total
@@ -172,6 +174,7 @@ def _record_sales(
             transaction_type="sale",
             quantity=-take,  # signed delta: a sale is negative
             batch_id=batch_id,
+            occurred_at=moment,  # simulated time, not wall clock
         )
         remaining -= take
 
@@ -183,6 +186,7 @@ def _restock(
     plan: ProductPlan,
     config: SimulationConfig,
     stats: RunStats,
+    moment: datetime.datetime,
 ) -> int:
     """Refill a machine from the warehouse, topping the warehouse up first.
 
@@ -211,6 +215,7 @@ def _restock(
             transaction_type="restock",
             quantity=config.warehouse_opening_stock,
             batch_id=plan.batch_ids[-1],
+            occurred_at=moment,
         )
         stats.warehouse_replenishments += 1
 

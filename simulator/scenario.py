@@ -195,4 +195,8 @@ def _stock_the_warehouse(
                 transaction_type="restock",
                 quantity=quantity,
                 batch_id=batch_id,
+                # Stamped at the start of simulated time, so opening
+                # stock does not appear to arrive after the sales it
+                # supplied.
+                occurred_at=config.resolved_start(),
             )

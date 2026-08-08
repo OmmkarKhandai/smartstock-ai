@@ -169,11 +169,17 @@ class SmartStockClient:
         transaction_type: str,
         quantity: int,
         batch_id: str | None = None,
+        occurred_at: datetime.datetime | None = None,
     ) -> httpx.Response:
         """Record a stock change. 409 is returned, not raised.
 
         A vending machine running dry mid-simulation is a normal thing
         to happen, so the runner decides what to do about it.
+
+        `occurred_at` carries the *simulated* moment. Without it every
+        sale would be stamped with the wall-clock time of the request,
+        and a simulated week would land inside a few seconds — which is
+        no use to anything trying to learn a daily pattern.
         """
         return self._request(
             "POST",
@@ -185,6 +191,7 @@ class SmartStockClient:
                 "batch_id": batch_id,
                 "type": transaction_type,
                 "quantity": quantity,
+                "occurred_at": iso(occurred_at) if occurred_at else None,
             },
             allowed=(400, 409),
         )

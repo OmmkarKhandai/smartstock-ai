@@ -258,6 +258,82 @@ def test_the_ledger_cannot_be_edited_or_deleted(client, depot):
     ).status_code == 404
 
 
+def _iso(**delta):
+    import datetime
+
+    return (
+        datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(**delta)
+    ).isoformat()
+
+
+def _post(client, depot, **overrides):
+    return client.post(
+        "/transactions",
+        json={
+            "machine_id": depot["machine_id"],
+            "storage_position_id": depot["shelf"],
+            "product_id": depot["product_id"],
+            "type": "restock",
+            "quantity": 5,
+            **overrides,
+        },
+        headers=depot["headers"],
+    )
+
+
+def test_occurred_at_defaults_to_now(client, depot):
+    """A machine reporting live need not say when."""
+    body = _post(client, depot).json()
+
+    assert body["occurred_at"]
+    # Written and occurred within moments of each other.
+    assert body["occurred_at"][:13] == body["created_at"][:13]
+
+
+def test_a_machine_can_report_a_sale_that_happened_earlier(client, depot):
+    """An offline machine syncing later must not have its history moved.
+
+    Without this the ledger records when the row arrived, and a whole
+    day of sales lands at the moment of the sync.
+    """
+    yesterday = _iso(days=-1)
+
+    body = _post(client, depot, occurred_at=yesterday).json()
+
+    assert body["occurred_at"].startswith(yesterday[:16])
+    assert body["occurred_at"] != body["created_at"]
+
+
+def test_occurred_at_far_in_the_future_is_rejected(client, depot):
+    assert _post(client, depot, occurred_at=_iso(hours=2)).status_code == 400
+
+
+def test_a_slightly_skewed_reporting_clock_is_accepted(client, depot):
+    assert _post(client, depot, occurred_at=_iso(minutes=1)).status_code == 201
+
+
+def test_the_ledger_is_ordered_by_when_events_happened(client, depot):
+    """Not by when rows were written — those differ for a late report."""
+    _post(client, depot, quantity=1, occurred_at=_iso(days=-3))
+    _post(client, depot, quantity=2, occurred_at=_iso(days=-1))
+    _post(client, depot, quantity=3, occurred_at=_iso(days=-2))
+
+    ledger = client.get("/transactions", headers=depot["headers"]).json()
+
+    assert [t["quantity"] for t in ledger] == [2, 3, 1]
+
+
+def test_the_ledger_window_filters_on_when_events_happened(client, depot):
+    _post(client, depot, quantity=1, occurred_at=_iso(days=-10))
+    _post(client, depot, quantity=2, occurred_at=_iso(hours=-1))
+
+    recent = client.get(
+        "/transactions", params={"since": _iso(days=-2)}, headers=depot["headers"]
+    ).json()
+
+    assert [t["quantity"] for t in recent] == [2]
+
+
 def test_the_ledger_limit_is_bounded(client, depot):
     """The ledger only grows, so a read can't ask for all of it."""
     for _ in range(5):

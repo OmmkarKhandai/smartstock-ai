@@ -48,6 +48,10 @@ router = APIRouter(tags=["inventory"])
 DEFAULT_LIMIT = 500
 MAX_LIMIT = 5000
 
+# How far ahead of the server a reporting machine's clock may be, matching
+# the allowance sensor readings make.
+MAX_CLOCK_SKEW = datetime.timedelta(minutes=5)
+
 
 @router.get("/stock", response_model=list[StockRead])
 def list_stock(
@@ -88,6 +92,18 @@ def create_transaction(
     """
     assert_quantity_sign(payload.type, payload.quantity)
 
+    if payload.occurred_at is not None:
+        occurred_at = payload.occurred_at
+        if occurred_at.tzinfo is None:
+            occurred_at = occurred_at.replace(tzinfo=datetime.timezone.utc)
+        ceiling = datetime.datetime.now(datetime.timezone.utc) + MAX_CLOCK_SKEW
+        if occurred_at > ceiling:
+            # Same allowance sensor readings make for a device clock.
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="occurred_at is too far in the future",
+            )
+
     # An adjustment rewrites a count to whatever the operator says, so
     # it can paper over shrinkage. Sales and restocks describe events;
     # adjustments overrule them, and that needs a manager.
@@ -127,6 +143,10 @@ def create_transaction(
         batch_id=payload.batch_id,
         type=payload.type,
         quantity=payload.quantity,
+        # Omitted means "happening now"; the column's server default
+        # would do the same, but being explicit keeps the returned row
+        # populated without a second round trip.
+        occurred_at=payload.occurred_at or datetime.datetime.now(datetime.timezone.utc),
     )
     db.add(transaction)
     # One commit for the ledger row and the level together — a crash
@@ -143,21 +163,25 @@ def list_transactions(
     product_id: uuid.UUID | None = None,
     type: TransactionType | None = None,
     since: datetime.datetime | None = Query(
-        default=None, description="Only transactions recorded at or after this time."
+        default=None, description="Only transactions that occurred at or after this time."
     ),
     until: datetime.datetime | None = Query(
-        default=None, description="Only transactions recorded strictly before this time."
+        default=None, description="Only transactions that occurred strictly before this time."
     ),
     limit: int = Query(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Transaction]:
-    """The ledger, newest first.
+    """The ledger, most recent event first.
 
     The window and limit exist because the ledger only ever grows. This
     endpoint used to return every row a tenant had, which was fine at a
     few hundred and would not have been at a few million — and M6's
     forecasting reads history in windows anyway.
+
+    Ordering and filtering are on `occurred_at`, not `created_at`. When a
+    machine reports late those differ, and "what sold on Tuesday" is a
+    question about when it sold, not when the row was written.
     """
     query = db.query(Transaction).filter(Transaction.tenant_id == user.tenant_id)
     if machine_id is not None:
@@ -169,7 +193,7 @@ def list_transactions(
     if type is not None:
         query = query.filter(Transaction.type == type)
     if since is not None:
-        query = query.filter(Transaction.created_at >= since)
+        query = query.filter(Transaction.occurred_at >= since)
     if until is not None:
-        query = query.filter(Transaction.created_at < until)
-    return query.order_by(Transaction.created_at.desc()).limit(limit).all()
+        query = query.filter(Transaction.occurred_at < until)
+    return query.order_by(Transaction.occurred_at.desc()).limit(limit).all()

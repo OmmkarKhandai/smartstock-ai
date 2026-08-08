@@ -14,10 +14,18 @@ ADR-002. `moved_by` is nullable to allow automated/simulator-driven
 moves that have no human operator.
 """
 
+import datetime
 import enum
 import uuid
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Integer, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    Enum,
+    ForeignKey,
+    Integer,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -77,6 +85,20 @@ class Stock(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
 
 class Transaction(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
     __tablename__ = "transactions"
+
+    # When the sale or restock actually happened, as against created_at,
+    # which is when the row reached the database. The two differ whenever
+    # a machine reports late — an offline vending machine syncing an
+    # hour of sales would otherwise stamp all of them at the sync, and
+    # any demand forecast built on that history would be wrong.
+    #
+    # sensor_readings has carried this distinction (recorded_at) since
+    # M2; transactions did not, which only became visible when M6 tried
+    # to build a time series and found a simulated day of sales bunched
+    # into eight seconds of wall clock.
+    occurred_at: Mapped[datetime.datetime] = mapped_column(
+        nullable=False, server_default=func.now(), index=True
+    )
 
     machine_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("machines.id"), nullable=False, index=True

@@ -48,16 +48,37 @@ class SimulationConfig:
         default_factory=lambda: ("COLA-330", "WATER-500", "CRISPS-40")
     )
 
+    # Resolved once in __post_init__ and never recomputed. Excluded from
+    # equality and repr because it is derived state, not a knob: two
+    # configs describing the same run should compare equal even though
+    # they were built a millisecond apart.
+    _start: datetime.datetime | None = field(
+        default=None, compare=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        """Pin the simulated clock at construction.
+
+        This used to be computed on every call, which meant the clock
+        moved while you read it — `moment_of(5)` returned a slightly
+        different answer each time, so a run's timestamps were never
+        quite reproducible and sales could land in the wrong bucket. A
+        simulated clock has to be fixed, or it is not a clock.
+        """
+        start = self.start_at
+        if start is None:
+            span = datetime.timedelta(minutes=self.tick_minutes * self.ticks)
+            start = datetime.datetime.now(datetime.timezone.utc) - span
+        object.__setattr__(self, "_start", start)
+
     def resolved_start(self) -> datetime.datetime:
         """The simulated clock's first moment.
 
         Defaults to far enough in the past that the run ends about now,
         so freshly generated history lines up with the present.
         """
-        if self.start_at is not None:
-            return self.start_at
-        span = datetime.timedelta(minutes=self.tick_minutes * self.ticks)
-        return datetime.datetime.now(datetime.timezone.utc) - span
+        assert self._start is not None  # set by __post_init__
+        return self._start
 
     def moment_of(self, tick: int) -> datetime.datetime:
         return self.resolved_start() + datetime.timedelta(

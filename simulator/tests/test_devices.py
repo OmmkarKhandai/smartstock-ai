@@ -297,6 +297,31 @@ def test_adding_a_machine_does_not_change_the_existing_ones():
 # --- fleet construction -------------------------------------------------
 
 
+def test_the_simulated_clock_does_not_move_while_you_read_it():
+    """A clock that answers differently each call is not a clock."""
+    config = SimulationConfig(ticks=10)
+
+    first = [config.moment_of(tick) for tick in range(10)]
+    second = [config.moment_of(tick) for tick in range(10)]
+
+    assert first == second
+    assert config.resolved_start() == config.resolved_start()
+
+
+def test_an_explicit_start_is_respected():
+    fixed = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+
+    config = SimulationConfig(start_at=fixed, ticks=4, tick_minutes=60)
+
+    assert config.resolved_start() == fixed
+    assert config.moment_of(3) == fixed + datetime.timedelta(hours=3)
+
+
+def test_two_configs_for_the_same_run_compare_equal():
+    """The resolved clock is derived state, not part of the run's identity."""
+    assert SimulationConfig(seed=5) == SimulationConfig(seed=5)
+
+
 def test_the_fleet_matches_the_requested_counts():
     fleet = build_fleet(
         SimulationConfig(vending_machines=3, smart_shelves=2, warehouses=1)

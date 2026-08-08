@@ -30,6 +30,10 @@ class TransactionCreate(BaseModel):
     type: TransactionType
     quantity: int
     batch_id: uuid.UUID | None = None
+    # When it actually happened. Omit it and the server uses now, which
+    # is right for a machine reporting live. A machine that was offline
+    # sends the real moment, so demand history stays truthful.
+    occurred_at: datetime.datetime | None = None
 
 
 class TransactionRead(BaseModel):
@@ -43,6 +47,7 @@ class TransactionRead(BaseModel):
     batch_id: uuid.UUID | None
     type: TransactionType
     quantity: int
+    occurred_at: datetime.datetime
     created_at: datetime.datetime
 
 
