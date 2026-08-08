@@ -35,9 +35,11 @@ smartstock-ai/            <- the actual git repo (this folder)
   docker-compose.yml      Postgres 16 service
   .env / .env.example     environment configuration
 ```
-> Note: the git repo is `smartstock-ai/`. A stray empty `backend/`
-> folder may exist one level up (in the `smart inventory/` parent) —
-> it is NOT part of the repo and should be ignored/deleted.
+> Note: the git repo is `smartstock-ai/`. Stray empty folders have
+> shown up here twice (a `backend/` in the `smart inventory/` parent,
+> and a nested `smartstock-ai/smartstock-ai/`). Git cannot track empty
+> directories, so they never appear in `git status` — check for them
+> directly and delete them.
 
 Backend uses **feature-based organisation**: `backend/app/core/`
 (config, db) and `backend/app/features/<feature>/`.
@@ -68,7 +70,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 
 **Do not add features or dependencies beyond the current milestone.**
 
-## Current status — M2 complete
+## Current status — M3 complete
 Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 
 **M1 (project skeleton) is done.** What now exists:
@@ -108,13 +110,8 @@ Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
   (`alembic/versions/a2e4c708186a_initial_schema.py`) creates all 12
   tables with FKs, indexes on every foreign key, and the unique
   constraints above.
-- CRUD endpoints for **tenants, sites, machines** only (per M2 scope):
-  - `POST/GET /tenants`, `GET/PATCH/DELETE /tenants/{tenant_id}`
-  - `sites` and `machines` are nested under
-    `/tenants/{tenant_id}/sites` and `/tenants/{tenant_id}/machines` —
-    there is no auth/session yet (M3), so tenant scoping is enforced
-    structurally via the URL path instead. Revisit this once M3 adds
-    a JWT/session-derived tenant context.
+- CRUD endpoints for **tenants, sites, machines** (URLs since changed
+  by M3 — see below).
   - Creating a machine validates that its `site_id` belongs to the
     same tenant (400 if not) — the one piece of cross-table integrity
     a database FK can't express on its own.
@@ -122,10 +119,59 @@ Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
   each test in a transaction that's rolled back afterward, so CRUD
   tests write real rows to the real database without leaving any
   behind.
-- Tests for tenant, site, and machine CRUD in
-  `backend/tests/test_{tenants,sites,machines}.py`.
 
-Next up: **M3 (auth + RBAC)**.
+**M3 (auth + RBAC) is done.** What now exists:
+- `core/security.py` — bcrypt password hashing and HS256 JWT
+  create/decode. Pure functions, no database. Guards bcrypt's silent
+  72-byte truncation instead of letting a long passphrase be
+  quietly cut short.
+- `core/config.py` gained `jwt_secret_key` (no default — the app
+  refuses to start without one), `jwt_algorithm`,
+  `access_token_expire_minutes`.
+- `features/auth/` — `dependencies.py` (`get_current_user`,
+  `require_role`) and `router.py`:
+  - `POST /auth/signup` — creates a tenant **and** its first ADMIN
+    together. The only account-creation path needing no existing
+    admin.
+  - `POST /auth/login` — returns a JWT. Emails are unique *per
+    tenant*, not globally, so an address present in two tenants
+    returns **409** asking for an explicit `tenant_id` rather than
+    guessing. All failures share one message so the endpoint can't
+    be used to discover which addresses are registered.
+  - `GET /auth/me` — the current user.
+- `features/users/router.py` — `POST/GET/PATCH/DELETE /users`, scoped
+  to the caller's own tenant. Admins cannot demote, deactivate or
+  delete themselves (that would strand a tenant with no admin).
+- **Tenant scope now comes from the token, never the URL** — the M2
+  note above is resolved:
+  - `/tenants/{id}/sites` → `/sites`, `/tenants/{id}/machines` →
+    `/machines`. A client cannot *name* a tenant, so cross-tenant
+    access is impossible by construction rather than by a filter each
+    new endpoint must remember. Foreign ids return **404**, not 403 —
+    "exists but not yours" is itself a leak.
+  - `/tenants` shrinks to `GET /tenants/me` and `PATCH /tenants/me`
+    (admin). M2's `GET /tenants` listed every tenant in the system
+    and `POST /tenants` let anyone create one. Tenant deletion is
+    deliberately absent until its cascade has a considered story.
+- `get_current_user` re-loads the user from the database on every
+  request, so deactivating an account takes effect immediately rather
+  than whenever its token happens to expire.
+- **No migration was needed** — M2 already created `hashed_password`,
+  `role` and `is_active` on `users`. `alembic check` reports no drift.
+
+### Role permissions
+| | ADMIN | MANAGER | STAFF |
+|---|---|---|---|
+| Read sites / machines / own user | yes | yes | yes |
+| Write sites / machines | yes | yes | no |
+| List users | yes | yes | no |
+| Create / update / delete users | yes | no | no |
+| Rename the tenant | yes | no | no |
+
+64 tests pass, across
+`test_{security,auth,users,tenants,sites,machines,health}.py`.
+
+Next up: **M4 (inventory engine)**.
 
 ## Development setup
 
@@ -135,6 +181,21 @@ and must never be committed. Both `docker-compose` and the backend read
 these variables:
 ```
 POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT
+JWT_SECRET_KEY, JWT_ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES
+```
+`JWT_SECRET_KEY` signs every access token — treat it like a password.
+It has no default, so the app will not start without one. Generate one
+with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+Changing it invalidates every token already issued.
+
+### Calling the API
+Everything except `/health`, `/auth/signup` and `/auth/login` needs a
+bearer token:
+```bash
+curl -X POST localhost:8000/auth/signup -H 'Content-Type: application/json' \
+  -d '{"tenant_name":"Acme","email":"admin@example.com","password":"supersecret123"}'
+
+curl localhost:8000/sites -H "Authorization: Bearer <access_token>"
 ```
 
 ### Start Postgres
