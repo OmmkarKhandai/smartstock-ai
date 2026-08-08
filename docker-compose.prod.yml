@@ -1,0 +1,75 @@
+# Production-shaped stack: database, API and frontend, all containers.
+#
+# Run with both files so this layers on top of the development one:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# The development file alone still does what it always did — run Postgres
+# and nothing else — so the local workflow is unchanged.
+
+services:
+  db:
+    # Postgres is no longer published to the host. Only the API needs to
+    # reach it, and it can do so over the compose network. An exposed
+    # database port is the difference between a compromised app and a
+    # compromised dataset.
+    ports: !reset []
+
+  api:
+    build:
+      context: ./backend
+    image: smartstock-api
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      # The service name, not localhost: inside the network the database
+      # is another host.
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+    depends_on:
+      db:
+        # Waits for the healthcheck, not just for the container to exist.
+        # Postgres accepts connections a little after it starts, and
+        # "started" is not "ready".
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+
+  # Migrations run as their own one-shot service rather than on API
+  # startup. Two API replicas booting together would otherwise race to
+  # migrate the same database.
+  migrate:
+    build:
+      context: ./backend
+    image: smartstock-api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        # Compiled into the bundle: a browser has no environment to read
+        # at runtime, so the API URL is fixed when the image is built.
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    image: smartstock-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"

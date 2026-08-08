@@ -28,7 +28,13 @@ smartstock-ai/            <- the actual git repo (this folder)
     requirements.txt      pinned dependencies
     pytest.ini            pytest config
     alembic.ini            Alembic config (DB URL set dynamically in env.py)
-  frontend/               React + TS (not started, M9)
+  frontend/               React + TS + Tailwind (M9)
+    src/api/              client + response types
+    src/pages/            Login, Dashboard, Machines, Stock, Alerts
+    Dockerfile            build with Node, serve with nginx
+  .github/workflows/ci.yml  all four suites + image builds
+  docker-compose.prod.yml   db + api + migrate + web
+  docs/deployment.md        M10 notes, and what is not deployed
   simulator/              hardware simulator (M5) — an API client
     config.py             one object describes a whole run
     devices.py            demand + sensor behaviour (pure, no HTTP)
@@ -76,7 +82,9 @@ Backend uses **feature-based organisation**: `backend/app/core/`
 - `products` has both `sku` (tenant's internal code) and `barcode`
   (nullable EAN/UPC), unique per `(tenant_id, barcode)`.
 - `batches` table holds expiry/lot data; `stock` references `batch_id`.
-- `suppliers` and `purchase_orders` are deferred to M8.
+- `suppliers` and `purchase_orders` arrived in M8, with
+  `purchase_order_lines` as its own table — an order has a variable
+  number of lines, same rule as storage_positions.
 - Secrets via environment variables only. **Never commit `.env`.**
 - Conventional Commits: `feat:` / `fix:` / `docs:` / `test:` / `chore:`
 
@@ -89,7 +97,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 
 **Do not add features or dependencies beyond the current milestone.**
 
-## Current status — M6 complete
+## Current status — M10, all milestones complete
 Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 
 **M1 (project skeleton) is done.** What now exists:
@@ -417,10 +425,87 @@ cd simulator && ../backend/.venv/bin/python -m pytest -q   # 50
 cd ml && ../backend/.venv/bin/python -m pytest -q          # 62
 ```
 
+**M7 (predictive maintenance) is done.** `python -m ml maintenance`.
+- **There are no failure labels** — nothing records that a machine broke,
+  so supervised prediction is not available and inventing labels would be
+  worse than not having them. Detection is of *change* against a
+  machine's own earlier norm, not a fleet average or fixed limit: a
+  warehouse legitimately runs warmer than a drinks fridge.
+- **Noise is estimated from successive differences**, not the spread of
+  the baseline window. That spread is mostly the degradation itself when
+  a machine is already sliding, so the drift inflates the number used to
+  judge it and hides itself — measured 1.17 against a true noise of 0.30.
+  Differencing removes the trend and recovers 0.30.
+- **Only condition sensors are watched.** `weight_kg` falls all day as
+  stock sells; `door_open_seconds` rises with customers. Both trend hard
+  and neither means anything is wrong.
+- Measured against simulator ground truth (it knows which machines it
+  broke): **TP 4, FP 0, TN 6, FN 0 — 100% precision and recall** over 10
+  machines and 14 simulated days. Compressor vibration proved the
+  stronger signal on vending machines (23–36σ), not temperature.
+- Limitation: detects *change*, so a machine already broken before the
+  window starts looks stable and is missed.
+
+**M8 (procurement + stock verification) is done.**
+- `/suppliers`, `/purchase-orders` with lines. Lifecycle transitions are
+  endpoints (`/place`, `/receive`, `/cancel`) not a settable status —
+  each one *does* something, and **receiving writes restock transactions
+  through the existing engine**. There is no second path into stock.
+- `/stock-checks` records a counted-vs-expected verification and raises
+  discrepancy alerts. **On the CV**: the plan was YOLOv8, but there are
+  no cameras and no images here, and no honest way to fake a trained
+  detector. What exists is everything that does not depend on one; a real
+  detector becomes a new `source` value rather than a rewrite.
+- **A check never changes stock.** A camera miscounting through a
+  reflection must not silently rewrite inventory — it raises a
+  discrepancy and a human decides. Alerting needs both an absolute and a
+  relative threshold: absolute alone cries wolf on a big shelf, relative
+  alone fires on one unit missing from five.
+
+**M9 (frontend) is done.** `frontend/` — Vite + React + TS + Tailwind v4.
+Dashboard, machines, stock, alerts. Backend gained CORS with **named
+origins only, never `*`**: the API takes a bearer token, so a wildcard
+would let any page a signed-in user visits call it on their behalf.
+Verified in a real browser against live simulator data — all four views,
+and resolving an alert moved it from open to resolved. See
+`frontend/README.md`.
+
+**M10 (production) is done.** See `docs/deployment.md`.
+- Two-stage Dockerfiles: the API ships without a compiler, the web image
+  without Node. Non-root, healthchecks on the real endpoints.
+- `docker-compose.prod.yml` adds api + migrate + web and **closes the
+  database port** — only the API reaches Postgres.
+- **Migrations are their own one-shot service**, not API startup: two
+  replicas booting together would race to migrate the same database.
+- CI runs backend (against a real Postgres), simulator, ml, the frontend
+  build, then Docker images. It also runs `alembic check`, which catches
+  a model changed without a migration — that passes locally and fails on
+  the next deploy.
+- Verified: both images build, the full stack runs, migrations apply,
+  writes work through the containerised API, SPA fallback serves, and
+  5432 is unreachable from the host.
+- **Not done: the AWS deployment.** No credentials in this environment,
+  so nothing was deployed and nothing is verified against AWS.
+
+### Test counts
+| Suite | Tests | Needs a database |
+|---|---|---|
+| `backend` | 246 | yes (real Postgres, by design) |
+| `simulator` | 50 | no |
+| `ml` | 81 | no |
+
 `alembic check` reports no drift.
 
-Next up: **M7 (predictive maintenance)** — the simulator already emits
-the failing-chiller signal it needs.
+### Things worth remembering
+- **Always have a baseline.** M6's gradient boosting lost to a seasonal
+  average by 20.7%. Without the baseline, its MAE would have read as a
+  success.
+- **Event time is not write time.** M6 found `transactions` had only
+  `created_at`, so a simulated day of sales spanned eight seconds.
+- **Autogenerated migrations need reading.** Alembic missed a CHECK
+  constraint in M4, would have stamped all history at deploy time in M6,
+  and left orphaned enum types in M8 — the last only breaking on the
+  *second* run.
 
 ## Development setup
 
