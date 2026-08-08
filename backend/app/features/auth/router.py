@@ -11,10 +11,10 @@ from app.features.auth.schemas import (
     SignupRequest,
     SignupResponse,
     TokenResponse,
-    UserRead,
 )
 from app.features.tenants.models import Tenant
 from app.features.users.models import User, UserRole
+from app.features.users.schemas import UserRead
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

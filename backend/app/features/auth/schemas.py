@@ -1,11 +1,10 @@
 """Pydantic schemas for the auth feature."""
 
 import uuid
-from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field
 
-from app.features.users.models import UserRole
+from app.features.users.schemas import UserRead
 
 # bcrypt ignores anything past 72 bytes, so accepting longer passwords
 # would be misleading. 8 is a floor, not a serious policy.
@@ -33,18 +32,6 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
-
-
-class UserRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    tenant_id: uuid.UUID
-    email: EmailStr
-    full_name: str | None
-    role: UserRole
-    is_active: bool
-    created_at: datetime
 
 
 class SignupResponse(BaseModel):
