@@ -9,6 +9,9 @@ from fastapi import FastAPI
 from app.features.auth.router import router as auth_router
 from app.features.health.router import router as health_router
 from app.features.inventory.router import router as inventory_router
+from app.features.inventory.stock_movement_router import (
+    router as stock_movements_router,
+)
 from app.features.machines.position_router import router as positions_router
 from app.features.machines.router import router as machines_router
 from app.features.products.batch_router import router as batches_router
@@ -28,3 +31,4 @@ app.include_router(positions_router)
 app.include_router(products_router)
 app.include_router(batches_router)
 app.include_router(inventory_router)
+app.include_router(stock_movements_router)
