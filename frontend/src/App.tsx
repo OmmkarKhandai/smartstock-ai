@@ -1,0 +1,114 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api, getToken } from './api/client'
+import type { Tenant, User } from './api/types'
+import { Button } from './components/ui'
+import { Alerts } from './pages/Alerts'
+import { Dashboard } from './pages/Dashboard'
+import { Login } from './pages/Login'
+import { Machines } from './pages/Machines'
+import { Stock } from './pages/Stock'
+
+type Tab = 'dashboard' | 'machines' | 'stock' | 'alerts'
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'machines', label: 'Machines' },
+  { id: 'stock', label: 'Stock' },
+  { id: 'alerts', label: 'Alerts' },
+]
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null)
+  const [tenant, setTenant] = useState<Tenant | null>(null)
+  const [checking, setChecking] = useState(true)
+  const [tab, setTab] = useState<Tab>('dashboard')
+
+  const loadSession = useCallback(async () => {
+    if (!getToken()) {
+      setUser(null)
+      setChecking(false)
+      return
+    }
+    try {
+      // A stored token proves nothing on its own — it may have expired
+      // while the tab was closed. Asking the server who we are is the
+      // only way to know, and a 401 clears it inside the client.
+      const [me, myTenant] = await Promise.all([api.me(), api.tenant()])
+      setUser(me)
+      setTenant(myTenant)
+    } catch {
+      setUser(null)
+    } finally {
+      setChecking(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadSession()
+  }, [loadSession])
+
+  if (checking) {
+    return (
+      <main className="flex min-h-full items-center justify-center text-sm text-slate-500">
+        Loading…
+      </main>
+    )
+  }
+
+  if (!user) {
+    return (
+      <Login
+        onSignedIn={() => {
+          setChecking(true)
+          void loadSession()
+        }}
+      />
+    )
+  }
+
+  return (
+    <div className="min-h-full">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div>
+            <h1 className="text-base font-semibold">SmartStock AI</h1>
+            <p className="text-xs text-slate-500">
+              {tenant?.name ?? '—'} · {user.email} · {user.role}
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              api.logout()
+              setUser(null)
+            }}
+          >
+            Sign out
+          </Button>
+        </div>
+        <nav className="mx-auto flex max-w-6xl gap-1 px-4">
+          {TABS.map((option) => (
+            <button
+              key={option.id}
+              onClick={() => setTab(option.id)}
+              className={`border-b-2 px-3 py-2 text-sm font-medium transition ${
+                tab === option.id
+                  ? 'border-slate-900 text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <main className="mx-auto max-w-6xl p-4">
+        {tab === 'dashboard' && <Dashboard />}
+        {tab === 'machines' && <Machines />}
+        {tab === 'stock' && <Stock />}
+        {tab === 'alerts' && <Alerts />}
+      </main>
+    </div>
+  )
+}

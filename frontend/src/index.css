@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+/* Tailwind v4 takes its configuration from CSS rather than a JS file. */
+@theme {
+  --color-ink: #0f172a;
+  --color-muted: #64748b;
+  --color-surface: #f8fafc;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}

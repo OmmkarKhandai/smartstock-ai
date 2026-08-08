@@ -11,8 +11,15 @@ dist/
 venv/
 env/
 
+# Node / frontend
+node_modules/
+*.tsbuildinfo
+.vite/
+
 # Environment variables — never commit secrets
 .env
+.env.local
+.env.*.local
 
 # Test / coverage artifacts
 .pytest_cache/

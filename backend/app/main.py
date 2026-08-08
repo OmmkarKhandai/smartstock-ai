@@ -5,6 +5,9 @@ each feature owns its own router under app/features/<feature>/.
 """
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core.config import settings
 
 from app.features.alerts.router import router as alerts_router
 from app.features.auth.router import router as auth_router
@@ -25,6 +28,18 @@ from app.features.tenants.router import router as tenants_router
 from app.features.users.router import router as users_router
 
 app = FastAPI(title="SmartStock AI", version="0.1.0")
+
+# Named origins only, never "*". The API authenticates with a bearer
+# token, so a wildcard would let any page a logged-in user happens to
+# visit call this API on their behalf.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(users_router)
