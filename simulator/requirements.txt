@@ -1,0 +1,8 @@
+# Pinned dependencies for the simulator. It talks to the backend over
+# HTTP, so it needs a client and nothing else — demand, sensor noise and
+# the simulated clock all come from the standard library.
+
+httpx==0.28.1
+
+# Testing
+pytest==8.3.4

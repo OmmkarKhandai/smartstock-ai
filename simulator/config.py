@@ -1,0 +1,69 @@
+"""Simulation parameters.
+
+Everything adjustable lives here so a run is described by one object,
+and two runs with the same config produce byte-identical output.
+"""
+
+import datetime
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class SimulationConfig:
+    """One complete description of a simulated run.
+
+    `seed` is what makes runs reproducible. Every random draw in the
+    simulator comes from a generator derived from it, so the same seed
+    replays the same fleet, the same demand and the same failures.
+    """
+
+    seed: int = 20260808
+
+    # Simulated time. The clock is *simulated*, not the wall clock, so a
+    # week of history can be generated in a few seconds — which is the
+    # whole point of having a simulator rather than waiting a week.
+    tick_minutes: int = 15
+    ticks: int = 96  # 96 x 15min = one day
+    start_at: datetime.datetime | None = None  # defaults to `ticks` ago
+
+    # Fleet size.
+    vending_machines: int = 3
+    smart_shelves: int = 1
+    warehouses: int = 1
+
+    # Inventory behaviour. A machine restocks when it drops to the
+    # threshold, which is what produces the sawtooth pattern M6 will
+    # later try to forecast.
+    restock_threshold: int = 6
+    restock_target: int = 40
+    warehouse_opening_stock: int = 5000
+
+    # Fraction of machines given a failing component. Their sensors drift
+    # out of the normal band over the run, so M7 has something to learn
+    # from rather than pure noise.
+    failing_fraction: float = 0.25
+
+    # Products the simulated fleet sells.
+    product_skus: tuple[str, ...] = field(
+        default_factory=lambda: ("COLA-330", "WATER-500", "CRISPS-40")
+    )
+
+    def resolved_start(self) -> datetime.datetime:
+        """The simulated clock's first moment.
+
+        Defaults to far enough in the past that the run ends about now,
+        so freshly generated history lines up with the present.
+        """
+        if self.start_at is not None:
+            return self.start_at
+        span = datetime.timedelta(minutes=self.tick_minutes * self.ticks)
+        return datetime.datetime.now(datetime.timezone.utc) - span
+
+    def moment_of(self, tick: int) -> datetime.datetime:
+        return self.resolved_start() + datetime.timedelta(
+            minutes=self.tick_minutes * tick
+        )
+
+    @property
+    def tick_hours(self) -> float:
+        return self.tick_minutes / 60.0
