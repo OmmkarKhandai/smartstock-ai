@@ -20,12 +20,24 @@ Sign in with the email the simulator printed and the password
 
 ## Views
 
-| View | What it shows |
+| View | What it does |
 |---|---|
 | Dashboard | machine count, units on hand, open and critical alert counts, recent open alerts |
-| Machines | every machine with its type and units on hand |
+| Sites | create, edit and delete sites |
+| Machines | create, edit and delete machines; a new machine gets its first storage position in the same step |
+| Catalogue | create, edit and delete products |
 | Stock | stock per machine and product, summed across batches |
+| Procurement | suppliers, and purchase orders through draft → placed → received |
 | Alerts | filter by status; acknowledge or resolve |
+
+Only the transitions the backend actually allows are offered — a draft
+shows *Place*, a placed order shows *Receive*, a received one shows
+nothing. Offering a button that will 409 teaches people the app is
+unreliable.
+
+Suppliers deactivate rather than delete: one with orders cannot be
+removed without orphaning the history, so the UI does not pretend
+otherwise.
 
 ## Notes
 

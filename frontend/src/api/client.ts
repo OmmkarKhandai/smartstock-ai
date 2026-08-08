@@ -2,8 +2,14 @@ import type {
   Alert,
   AlertStatus,
   Machine,
+  MachineType,
   Product,
+  PurchaseOrder,
+  PurchaseOrderStatus,
+  Site,
   StockRow,
+  StoragePosition,
+  Supplier,
   Tenant,
   Transaction,
   User,
@@ -104,8 +110,93 @@ export const api = {
 
   me: () => request<User>('/auth/me'),
   tenant: () => request<Tenant>('/tenants/me'),
+
+  // --- sites ---
+  sites: () => request<Site[]>('/sites'),
+  createSite: (body: { name: string; address?: string | null }) =>
+    request<Site>('/sites', { method: 'POST', body: JSON.stringify(body) }),
+  updateSite: (id: string, body: { name?: string; address?: string | null }) =>
+    request<Site>(`/sites/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteSite: (id: string) => request<void>(`/sites/${id}`, { method: 'DELETE' }),
+
+  // --- machines ---
   machines: () => request<Machine[]>('/machines'),
+  createMachine: (body: { site_id: string; type: MachineType; name: string }) =>
+    request<Machine>('/machines', { method: 'POST', body: JSON.stringify(body) }),
+  updateMachine: (id: string, body: { name?: string; site_id?: string }) =>
+    request<Machine>(`/machines/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteMachine: (id: string) =>
+    request<void>(`/machines/${id}`, { method: 'DELETE' }),
+
+  // --- positions ---
+  positions: (machineId?: string) =>
+    request<StoragePosition[]>(
+      `/positions${machineId ? `?machine_id=${machineId}` : ''}`,
+    ),
+  createPosition: (body: { machine_id: string; code: string }) =>
+    request<StoragePosition>('/positions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  // --- products ---
   products: () => request<Product[]>('/products'),
+  createProduct: (body: { sku: string; name: string; barcode?: string | null }) =>
+    request<Product>('/products', { method: 'POST', body: JSON.stringify(body) }),
+  updateProduct: (
+    id: string,
+    body: { sku?: string; name?: string; barcode?: string | null },
+  ) =>
+    request<Product>(`/products/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteProduct: (id: string) =>
+    request<void>(`/products/${id}`, { method: 'DELETE' }),
+
+  // --- suppliers ---
+  suppliers: () => request<Supplier[]>('/suppliers'),
+  createSupplier: (body: {
+    name: string
+    contact_email?: string | null
+    lead_time_days?: number
+  }) => request<Supplier>('/suppliers', { method: 'POST', body: JSON.stringify(body) }),
+  updateSupplier: (
+    id: string,
+    body: { name?: string; lead_time_days?: number; is_active?: boolean },
+  ) =>
+    request<Supplier>(`/suppliers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  // --- purchase orders ---
+  purchaseOrders: (status?: PurchaseOrderStatus) =>
+    request<PurchaseOrder[]>(`/purchase-orders${status ? `?status=${status}` : ''}`),
+  createPurchaseOrder: (body: {
+    supplier_id: string
+    destination_position_id?: string | null
+    lines: { product_id: string; quantity_ordered: number }[]
+  }) =>
+    request<PurchaseOrder>('/purchase-orders', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  // Lifecycle steps are POSTs to their own paths, not a status PATCH,
+  // because each one does something: placing stamps a time, receiving
+  // moves stock.
+  placePurchaseOrder: (id: string) =>
+    request<PurchaseOrder>(`/purchase-orders/${id}/place`, { method: 'POST' }),
+  receivePurchaseOrder: (id: string) =>
+    request<PurchaseOrder>(`/purchase-orders/${id}/receive`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  cancelPurchaseOrder: (id: string) =>
+    request<PurchaseOrder>(`/purchase-orders/${id}/cancel`, { method: 'POST' }),
 
   stock: (params: { machine_id?: string; product_id?: string } = {}) =>
     request<StockRow[]>(`/stock${query(params)}`),

@@ -3,17 +3,30 @@ import { api, getToken } from './api/client'
 import type { Tenant, User } from './api/types'
 import { Button } from './components/ui'
 import { Alerts } from './pages/Alerts'
+import { Catalogue } from './pages/Catalogue'
 import { Dashboard } from './pages/Dashboard'
 import { Login } from './pages/Login'
 import { Machines } from './pages/Machines'
+import { Procurement } from './pages/Procurement'
+import { Sites } from './pages/Sites'
 import { Stock } from './pages/Stock'
 
-type Tab = 'dashboard' | 'machines' | 'stock' | 'alerts'
+type Tab =
+  | 'dashboard'
+  | 'sites'
+  | 'machines'
+  | 'catalogue'
+  | 'stock'
+  | 'procurement'
+  | 'alerts'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
+  { id: 'sites', label: 'Sites' },
   { id: 'machines', label: 'Machines' },
+  { id: 'catalogue', label: 'Catalogue' },
   { id: 'stock', label: 'Stock' },
+  { id: 'procurement', label: 'Procurement' },
   { id: 'alerts', label: 'Alerts' },
 ]
 
@@ -105,8 +118,11 @@ export default function App() {
 
       <main className="mx-auto max-w-6xl p-4">
         {tab === 'dashboard' && <Dashboard />}
+        {tab === 'sites' && <Sites />}
         {tab === 'machines' && <Machines />}
+        {tab === 'catalogue' && <Catalogue />}
         {tab === 'stock' && <Stock />}
+        {tab === 'procurement' && <Procurement />}
         {tab === 'alerts' && <Alerts />}
       </main>
     </div>

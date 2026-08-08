@@ -67,6 +67,43 @@ export interface Transaction {
   created_at: string
 }
 
+export interface Supplier {
+  id: string
+  name: string
+  contact_email: string | null
+  lead_time_days: number
+  is_active: boolean
+}
+
+export type PurchaseOrderStatus = 'draft' | 'placed' | 'received' | 'cancelled'
+
+export interface PurchaseOrderLine {
+  id: string
+  product_id: string
+  quantity_ordered: number
+  quantity_received: number
+}
+
+export interface PurchaseOrder {
+  id: string
+  supplier_id: string
+  destination_position_id: string | null
+  status: PurchaseOrderStatus
+  reference: string | null
+  expected_at: string | null
+  placed_at: string | null
+  received_at: string | null
+  lines: PurchaseOrderLine[]
+  created_at: string
+}
+
+export interface StoragePosition {
+  id: string
+  machine_id: string
+  parent_position_id: string | null
+  code: string
+}
+
 export type AlertSeverity = 'info' | 'warning' | 'critical'
 export type AlertStatus = 'open' | 'acknowledged' | 'resolved'
 
