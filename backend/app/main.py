@@ -6,6 +6,7 @@ each feature owns its own router under app/features/<feature>/.
 
 from fastapi import FastAPI
 
+from app.features.auth.router import router as auth_router
 from app.features.health.router import router as health_router
 from app.features.machines.router import router as machines_router
 from app.features.sites.router import router as sites_router
@@ -13,6 +14,7 @@ from app.features.tenants.router import router as tenants_router
 
 app = FastAPI(title="SmartStock AI", version="0.1.0")
 app.include_router(health_router)
+app.include_router(auth_router)
 app.include_router(tenants_router)
 app.include_router(sites_router)
 app.include_router(machines_router)
