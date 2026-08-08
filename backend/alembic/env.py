@@ -12,7 +12,9 @@ from app.core.database import Base
 # Base.metadata before autogenerate compares it against the database.
 from app.features.alerts import models as alerts_models  # noqa: F401
 from app.features.inventory import models as inventory_models  # noqa: F401
+from app.features.inventory import stock_check_models  # noqa: F401
 from app.features.machines import models as machines_models  # noqa: F401
+from app.features.procurement import models as procurement_models  # noqa: F401
 from app.features.products import models as products_models  # noqa: F401
 from app.features.sensors import models as sensors_models  # noqa: F401
 from app.features.sites import models as sites_models  # noqa: F401

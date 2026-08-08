@@ -6,6 +6,7 @@ import uuid
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.features.inventory.models import TransactionType
+from app.features.inventory.stock_check_models import StockCheckSource
 
 
 class TransactionCreate(BaseModel):
@@ -77,6 +78,37 @@ class StockMovementCreate(BaseModel):
     to_position_id: uuid.UUID
     product_id: uuid.UUID
     quantity: int = Field(gt=0, description="Always positive; direction is the two ids.")
+
+
+class StockCheckCreate(BaseModel):
+    """A count of what is physically at a position."""
+
+    machine_id: uuid.UUID
+    storage_position_id: uuid.UUID
+    product_id: uuid.UUID
+    source: StockCheckSource
+    counted_units: int = Field(ge=0)
+    # A detector's certainty. Left out by a human, who does not report
+    # a probability.
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    checked_at: datetime.datetime | None = None
+
+
+class StockCheckRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    machine_id: uuid.UUID
+    storage_position_id: uuid.UUID
+    product_id: uuid.UUID
+    source: StockCheckSource
+    counted_units: int
+    expected_units: int
+    discrepancy: int
+    confidence: float | None
+    checked_at: datetime.datetime
+    created_at: datetime.datetime
 
 
 class StockMovementRead(BaseModel):
