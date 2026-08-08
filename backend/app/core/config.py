@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5432
 
+    # Auth (M3). jwt_secret_key has no default on purpose: a signing key
+    # that ships in source code is not a secret, and anyone holding it can
+    # mint valid tokens. It must come from the environment.
+    jwt_secret_key: str
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
+
     @property
     def database_url(self) -> str:
         """SQLAlchemy connection URL for Postgres (psycopg2 driver)."""
