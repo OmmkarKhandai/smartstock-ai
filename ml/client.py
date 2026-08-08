@@ -21,6 +21,7 @@ import httpx
 
 DEFAULT_BASE_URL = "http://localhost:8000"
 LEDGER_LIMIT = 5000
+SENSOR_LIMIT = 5000
 WINDOW = datetime.timedelta(hours=6)
 
 
@@ -111,6 +112,38 @@ class ForecastingClient:
                 f"{truncated_windows} time window(s) hit the {LEDGER_LIMIT}-row "
                 "cap, so history is incomplete. Use a shorter WINDOW."
             )
+        return rows
+
+    def sensor_history(
+        self, machine_id: str, since: datetime.datetime, until: datetime.datetime
+    ) -> list[dict]:
+        """Every reading for one machine in the window, walked in slices.
+
+        Same windowing as the ledger, and for the same reason: one
+        machine emitting three sensors a tick fills the response cap
+        quickly, and a silently truncated history would make a healthy
+        machine look like it changed.
+        """
+        rows: list[dict] = []
+        cursor = since
+        window = datetime.timedelta(days=1)
+
+        while cursor < until:
+            slice_end = min(cursor + window, until)
+            page = self._get(
+                "/sensor-readings",
+                machine_id=machine_id,
+                since=cursor.isoformat(),
+                until=slice_end.isoformat(),
+                limit=SENSOR_LIMIT,
+            )
+            if len(page) >= SENSOR_LIMIT:
+                raise RuntimeError(
+                    f"a sensor window hit the {SENSOR_LIMIT}-row cap for machine "
+                    f"{machine_id}; history would have holes. Use a shorter window."
+                )
+            rows.extend(page)
+            cursor = slice_end
         return rows
 
     def open_alerts(self, alert_type: str | None = None) -> list[dict]:

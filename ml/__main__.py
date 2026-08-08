@@ -2,12 +2,15 @@
 
 Two subcommands:
 
-    python -m ml backtest --email <sim login>
-    python -m ml alerts   --email <sim login>
+    python -m ml backtest    --email <sim login>
+    python -m ml alerts      --email <sim login>
+    python -m ml maintenance --email <sim login>
 
 `backtest` measures the models against each other on held-out history and
 prints the comparison. `alerts` fits the chosen model on all history,
 projects each machine forward to its stockout, and raises alerts.
+`maintenance` (M7) compares each machine's recent sensor behaviour with
+its own earlier norm and raises alerts for the ones drifting.
 
 Run the simulator first to have any history to work with — it prints the
 login it created.
@@ -17,10 +20,17 @@ import argparse
 import datetime
 import sys
 
-from ml.alerts import ALERT_TYPE, alerts_to_raise, project_stockout
+from ml.alerts import (
+    ALERT_TYPE,
+    MAINTENANCE_ALERT_TYPE,
+    alerts_to_raise,
+    maintenance_alerts_to_raise,
+    project_stockout,
+)
 from ml.backtest import backtest
 from ml.client import DEFAULT_BASE_URL, ForecastingClient
 from ml.data import build_demand_series
+from ml.maintenance import MONITORED_SENSORS, assess_machine
 from ml.models import (
     GradientBoostingForecaster,
     SeasonalAverageForecaster,
@@ -73,6 +83,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also raise low-urgency alerts for stockouts beyond 12 hours.",
     )
     alerts.add_argument(
+        "--dry-run", action="store_true",
+        help="Print what would be raised without writing anything.",
+    )
+
+    maintenance = sub.add_parser(
+        "maintenance", help="Detect drifting sensors and raise maintenance alerts."
+    )
+    maintenance.add_argument(
         "--dry-run", action="store_true",
         help="Print what would be raised without writing anything.",
     )
@@ -197,10 +215,53 @@ def run_alerts(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_maintenance(args: argparse.Namespace) -> int:
+    with _connect(args) as client:
+        until = datetime.datetime.now(datetime.timezone.utc)
+        since = until - datetime.timedelta(days=args.history_days)
+
+        reports = []
+        for machine in client.machines():
+            readings = client.sensor_history(machine["id"], since, until)
+            if not readings:
+                continue
+            reports.append(assess_machine(machine["id"], machine["name"], readings))
+
+        print(f"machines assessed  {len(reports)}")
+        print(f"monitored sensors  {', '.join(MONITORED_SENSORS)}")
+        print()
+        for report in sorted(
+            reports,
+            key=lambda r: -abs(r.worst.shift_z) if r.worst else 0.0,
+        ):
+            worst = report.worst
+            flag = report.severity or "ok"
+            detail = worst.describe() if worst else "no drift detected"
+            print(f"  {report.machine_name:<10} {flag:<8} {detail}")
+
+        already_open = client.open_alerts(alert_type=MAINTENANCE_ALERT_TYPE)
+        wanted = maintenance_alerts_to_raise(reports, already_open)
+
+        print()
+        if not wanted:
+            print("No new maintenance alerts to raise.")
+            return 0
+
+        for alert in wanted:
+            if args.dry_run:
+                print(f"  would raise [{alert['severity']}] {alert['message']}")
+            else:
+                client.create_alert(alert)
+                print(f"  raised [{alert['severity']}] {alert['message']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "backtest":
         return run_backtest(args)
+    if args.command == "maintenance":
+        return run_maintenance(args)
     return run_alerts(args)
 
 

@@ -18,6 +18,7 @@ import datetime
 from dataclasses import dataclass
 
 ALERT_TYPE = "low_stock_forecast"
+MAINTENANCE_ALERT_TYPE = "sensor_drift"
 
 # Hours-to-stockout at or under which each severity applies.
 CRITICAL_HOURS = 4.0
@@ -131,6 +132,37 @@ def alerts_to_raise(
                 "severity": severity,
                 "message": projection.message(),
                 "machine_id": projection.machine_id,
+            }
+        )
+    return wanted
+
+
+def maintenance_alerts_to_raise(
+    health_reports: list, open_alerts: list[dict]
+) -> list[dict]:
+    """Which degrading machines deserve a new maintenance alert.
+
+    Same de-duplication rule as low stock: a machine already carrying an
+    open drift alert is skipped. A sensor that keeps drifting would
+    otherwise raise a fresh alert on every run, and the one that mattered
+    would be lost in the pile.
+    """
+    already_open = {
+        alert["machine_id"]
+        for alert in open_alerts
+        if alert.get("alert_type") == MAINTENANCE_ALERT_TYPE and alert.get("machine_id")
+    }
+
+    wanted = []
+    for health in health_reports:
+        if health.severity is None or health.machine_id in already_open:
+            continue
+        wanted.append(
+            {
+                "alert_type": MAINTENANCE_ALERT_TYPE,
+                "severity": health.severity,
+                "message": health.message(),
+                "machine_id": health.machine_id,
             }
         )
     return wanted
