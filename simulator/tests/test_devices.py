@@ -30,7 +30,8 @@ def machine(profile=VENDING_MACHINE, seed=1, wear_per_tick=0.0):
     return SimulatedMachine(
         name="TEST",
         profile=profile,
-        rng=random.Random(seed),
+        demand_rng=random.Random(seed),
+        sensor_rng=random.Random(seed + 5000),
         wear_per_tick=wear_per_tick,
     )
 
@@ -238,6 +239,48 @@ def test_a_different_seed_produces_a_different_run():
         return [d.demand(moment(12), 0.25) for _ in range(10) for d in fleet]
 
     assert run(1) != run(2)
+
+
+def test_demand_is_unaffected_by_how_many_sensor_readings_were_taken():
+    """Demand must be exogenous, not perturbed by stock outcomes.
+
+    Sensor draws depend on sales, so a shared generator would let a
+    stockout shift every later demand figure — and M6 would be
+    forecasting a signal its own stock levels had disturbed.
+    """
+    undisturbed = machine()
+    disturbed = machine()
+
+    demands_a = [undisturbed.demand(moment(12), 0.25) for _ in range(20)]
+
+    demands_b = []
+    for _ in range(20):
+        # Interleave sensor reads, including the sales-dependent ones.
+        disturbed.read_sensors(moment(12), sales=7, stock_units=15)
+        disturbed.read_sensors(moment(12), sales=0)
+        demands_b.append(disturbed.demand(moment(12), 0.25))
+
+    assert demands_a == demands_b
+
+
+def test_door_sensor_draw_count_does_not_depend_on_sales():
+    """Otherwise a busy tick would shift the sensor stream for later ones."""
+    quiet = machine()
+    busy = machine()
+
+    quiet.read_sensors(moment(3), sales=0)
+    busy.read_sensors(moment(3), sales=9)
+
+    # Same number of draws consumed, so the streams stay aligned.
+    after_quiet = next(
+        r.value for r in quiet.read_sensors(moment(12))
+        if r.sensor_type == "temperature_c"
+    )
+    after_busy = next(
+        r.value for r in busy.read_sensors(moment(12))
+        if r.sensor_type == "temperature_c"
+    )
+    assert after_quiet == after_busy
 
 
 def test_adding_a_machine_does_not_change_the_existing_ones():

@@ -157,20 +157,30 @@ class Reading:
 class SimulatedMachine:
     """A machine's live simulation state.
 
-    Each machine owns its own random generator, seeded from the run seed
-    and the machine's index. That keeps one machine's draws independent
-    of how many others exist, so adding a fourth vending machine does
-    not change what the first three do.
+    Each machine owns generators seeded from the run seed and its own
+    index, so one machine's draws are independent of how many others
+    exist — adding a fourth vending machine does not change what the
+    first three do.
+
+    **Demand and sensors draw from separate generators.** Sharing one
+    would make demand depend on how many sensor draws happened, and a
+    sensor draw depends on sales — so a stockout would silently shift
+    every later demand figure. Demand has to be exogenous, or M6 would
+    be forecasting a signal that its own stock outcomes had perturbed.
     """
 
     name: str
     profile: MachineProfile
-    rng: random.Random
+    demand_rng: random.Random
+    sensor_rng: random.Random
     wear_per_tick: float = 0.0
     wear: float = 0.0
-    # Filled in by the runner once the API has created the real rows.
+    # Filled in by the scenario once the API has created the real rows.
     machine_id: str | None = None
     position_id: str | None = None
+    # Which product this machine sells. None for a warehouse, which is a
+    # source for restocking rather than a sales point.
+    product_sku: str | None = None
 
     @property
     def is_failing(self) -> bool:
@@ -188,7 +198,7 @@ class SimulatedMachine:
             * tick_hours
             * demand_multiplier(moment)
         )
-        return poisson(self.rng, expected)
+        return poisson(self.demand_rng, expected)
 
     def read_sensors(
         self,
@@ -205,16 +215,20 @@ class SimulatedMachine:
         would be noise pretending to be telemetry.
         """
         readings = [
-            Reading(spec.name, spec.read(self.rng, self.wear), moment)
+            Reading(spec.name, spec.read(self.sensor_rng, self.wear), moment)
             for spec in self.profile.sensors
         ]
 
         if self.profile.seconds_per_door_open:
-            jitter = self.rng.gauss(0.0, 0.8) if sales else 0.0
+            # Drawn unconditionally, then discarded when nothing sold, so
+            # the number of draws per tick stays fixed. A conditional draw
+            # would make the sensor stream depend on sales volume.
+            jitter = self.sensor_rng.gauss(0.0, 0.8)
+            open_seconds = sales * self.profile.seconds_per_door_open
             readings.append(
                 Reading(
                     "door_open_seconds",
-                    max(0.0, round(sales * self.profile.seconds_per_door_open + jitter, 2)),
+                    max(0.0, round(open_seconds + (jitter if sales else 0.0), 2)),
                     moment,
                 )
             )
@@ -225,7 +239,7 @@ class SimulatedMachine:
                     "weight_kg",
                     max(0.0, round(
                         stock_units * self.profile.unit_weight_kg
-                        + self.rng.gauss(0.0, 0.02),
+                        + self.sensor_rng.gauss(0.0, 0.02),
                         3,
                     )),
                     moment,
@@ -255,8 +269,11 @@ def build_fleet(config) -> list[SimulatedMachine]:
 
     fleet = []
     for index, (name, profile) in enumerate(wanted):
-        # Derived seed: independent per machine, still fixed by the run.
-        rng = random.Random(config.seed * 1_000_003 + index)
+        # Derived seeds: independent per machine and per concern, still
+        # fixed by the run seed. The two multipliers just keep the demand
+        # and sensor streams from colliding.
+        demand_rng = random.Random(config.seed * 1_000_003 + index)
+        sensor_rng = random.Random(config.seed * 7_368_787 + index)
         if index in failing:
             # Reaches full wear near the end of the run, so the history
             # contains the whole slide from healthy to failed.
@@ -265,7 +282,11 @@ def build_fleet(config) -> list[SimulatedMachine]:
             wear_per_tick = 0.0
         fleet.append(
             SimulatedMachine(
-                name=name, profile=profile, rng=rng, wear_per_tick=wear_per_tick
+                name=name,
+                profile=profile,
+                demand_rng=demand_rng,
+                sensor_rng=sensor_rng,
+                wear_per_tick=wear_per_tick,
             )
         )
     return fleet
