@@ -16,6 +16,7 @@ from app.features.machines.position_router import router as positions_router
 from app.features.machines.router import router as machines_router
 from app.features.products.batch_router import router as batches_router
 from app.features.products.router import router as products_router
+from app.features.sensors.router import router as sensors_router
 from app.features.sites.router import router as sites_router
 from app.features.tenants.router import router as tenants_router
 from app.features.users.router import router as users_router
@@ -32,3 +33,4 @@ app.include_router(products_router)
 app.include_router(batches_router)
 app.include_router(inventory_router)
 app.include_router(stock_movements_router)
+app.include_router(sensors_router)
