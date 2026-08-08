@@ -1,92 +1,162 @@
-"""Tests for machine CRUD endpoints, nested under a tenant."""
+"""Tests for machine CRUD, scoped to the caller's tenant by their token."""
 
 
-def _create_tenant(client, name: str = "Test Tenant") -> str:
-    return client.post("/tenants", json={"name": name}).json()["id"]
+def _create_site(client, headers, name: str = "Test Site") -> str:
+    return client.post("/sites", json={"name": name}, headers=headers).json()["id"]
 
 
-def _create_site(client, tenant_id: str, name: str = "Test Site") -> str:
-    return client.post(f"/tenants/{tenant_id}/sites", json={"name": name}).json()["id"]
-
-
-def test_create_and_get_machine(client):
-    tenant_id = _create_tenant(client)
-    site_id = _create_site(client, tenant_id)
+def test_create_and_get_machine(client, make_tenant):
+    tenant = make_tenant()
+    site_id = _create_site(client, tenant["headers"])
 
     response = client.post(
-        f"/tenants/{tenant_id}/machines",
+        "/machines",
         json={
             "site_id": site_id,
             "type": "vending_machine",
             "name": "VM-01",
             "config": {"slot_count": 40},
         },
+        headers=tenant["headers"],
     )
     assert response.status_code == 201
     created = response.json()
     assert created["type"] == "vending_machine"
     assert created["config"] == {"slot_count": 40}
+    assert created["tenant_id"] == tenant["tenant_id"]
 
-    response = client.get(f"/tenants/{tenant_id}/machines/{created['id']}")
+    response = client.get(f"/machines/{created['id']}", headers=tenant["headers"])
     assert response.status_code == 200
     assert response.json()["id"] == created["id"]
 
 
-def test_list_machines_for_tenant(client):
-    tenant_id = _create_tenant(client)
-    site_id = _create_site(client, tenant_id)
+def test_list_machines_returns_only_your_tenants(client, make_tenant):
+    tenant, other = make_tenant(), make_tenant("Beta Vending")
+    site_id = _create_site(client, tenant["headers"])
+    other_site_id = _create_site(client, other["headers"])
+
     client.post(
-        f"/tenants/{tenant_id}/machines",
+        "/machines",
         json={"site_id": site_id, "type": "smart_shelf", "name": "Shelf-01"},
+        headers=tenant["headers"],
     )
     client.post(
-        f"/tenants/{tenant_id}/machines",
+        "/machines",
         json={"site_id": site_id, "type": "warehouse", "name": "WH-01"},
+        headers=tenant["headers"],
+    )
+    client.post(
+        "/machines",
+        json={"site_id": other_site_id, "type": "warehouse", "name": "Not Yours"},
+        headers=other["headers"],
     )
 
-    response = client.get(f"/tenants/{tenant_id}/machines")
+    response = client.get("/machines", headers=tenant["headers"])
+
     assert response.status_code == 200
-    assert len(response.json()) == 2
+    assert [m["name"] for m in response.json()] == ["Shelf-01", "WH-01"]
 
 
-def test_update_machine(client):
-    tenant_id = _create_tenant(client)
-    site_id = _create_site(client, tenant_id)
+def test_update_machine(client, make_tenant):
+    tenant = make_tenant()
+    site_id = _create_site(client, tenant["headers"])
     machine = client.post(
-        f"/tenants/{tenant_id}/machines",
+        "/machines",
         json={"site_id": site_id, "type": "vending_machine", "name": "Old Name"},
+        headers=tenant["headers"],
     ).json()
 
     response = client.patch(
-        f"/tenants/{tenant_id}/machines/{machine['id']}",
-        json={"name": "New Name"},
+        f"/machines/{machine['id']}", json={"name": "New Name"}, headers=tenant["headers"]
     )
+
     assert response.status_code == 200
     assert response.json()["name"] == "New Name"
 
 
-def test_delete_machine(client):
-    tenant_id = _create_tenant(client)
-    site_id = _create_site(client, tenant_id)
+def test_delete_machine(client, make_tenant):
+    tenant = make_tenant()
+    site_id = _create_site(client, tenant["headers"])
     machine = client.post(
-        f"/tenants/{tenant_id}/machines",
+        "/machines",
         json={"site_id": site_id, "type": "vending_machine", "name": "Temp"},
+        headers=tenant["headers"],
     ).json()
 
-    response = client.delete(f"/tenants/{tenant_id}/machines/{machine['id']}")
-    assert response.status_code == 204
+    assert client.delete(
+        f"/machines/{machine['id']}", headers=tenant["headers"]
+    ).status_code == 204
+    assert client.get(
+        f"/machines/{machine['id']}", headers=tenant["headers"]
+    ).status_code == 404
 
-    response = client.get(f"/tenants/{tenant_id}/machines/{machine['id']}")
-    assert response.status_code == 404
 
-
-def test_create_machine_with_site_from_other_tenant_rejected(client):
-    tenant_a = _create_tenant(client, "Tenant A")
-    tenant_b = _create_tenant(client, "Tenant B")
-    site_in_b = _create_site(client, tenant_b)
+def test_create_machine_with_site_from_other_tenant_rejected(client, make_tenant):
+    """The check that no FK can express: site_id must be in *my* tenant."""
+    tenant, other = make_tenant(), make_tenant("Beta Vending")
+    site_in_other = _create_site(client, other["headers"])
 
     response = client.post(
-        f"/tenants/{tenant_a}/machines",
-        json={"site_id": site_in_b, "type": "vending_machine", "name": "Cross-tenant"},
+        "/machines",
+        json={
+            "site_id": site_in_other,
+            "type": "vending_machine",
+            "name": "Cross-tenant",
+        },
+        headers=tenant["headers"],
     )
+
     assert response.status_code == 400
+
+
+def test_moving_a_machine_to_another_tenants_site_rejected(client, make_tenant):
+    tenant, other = make_tenant(), make_tenant("Beta Vending")
+    site_id = _create_site(client, tenant["headers"])
+    site_in_other = _create_site(client, other["headers"])
+    machine = client.post(
+        "/machines",
+        json={"site_id": site_id, "type": "vending_machine", "name": "VM-01"},
+        headers=tenant["headers"],
+    ).json()
+
+    response = client.patch(
+        f"/machines/{machine['id']}",
+        json={"site_id": site_in_other},
+        headers=tenant["headers"],
+    )
+
+    assert response.status_code == 400
+
+
+def test_another_tenants_machine_is_invisible(client, make_tenant):
+    tenant, other = make_tenant(), make_tenant("Beta Vending")
+    other_site_id = _create_site(client, other["headers"])
+    foreign = client.post(
+        "/machines",
+        json={"site_id": other_site_id, "type": "warehouse", "name": "Theirs"},
+        headers=other["headers"],
+    ).json()
+
+    assert client.get(
+        f"/machines/{foreign['id']}", headers=tenant["headers"]
+    ).status_code == 404
+    assert client.delete(
+        f"/machines/{foreign['id']}", headers=tenant["headers"]
+    ).status_code == 404
+
+
+def test_machines_require_a_token(client):
+    assert client.get("/machines").status_code == 401
+
+
+def test_staff_can_read_machines_but_not_write_them(client, make_tenant):
+    tenant = make_tenant()
+    staff = tenant["add_user"]("staff")
+    site_id = _create_site(client, tenant["headers"])
+
+    assert client.get("/machines", headers=staff["headers"]).status_code == 200
+    assert client.post(
+        "/machines",
+        json={"site_id": site_id, "type": "warehouse", "name": "Nope"},
+        headers=staff["headers"],
+    ).status_code == 403

@@ -1,61 +1,51 @@
-"""CRUD endpoints for tenants.
+"""Endpoints for the caller's own tenant.
 
-Tenants are the root of multi-tenant isolation, so unlike sites and
-machines, they are not nested under another resource.
+M2 exposed the full CRUD set here — including `GET /tenants`, which
+listed every tenant in the system, and `POST /tenants`, which let
+anyone create one. Both were acceptable only because no auth existed
+yet. With tokens in place they are straightforward cross-tenant leaks,
+so the surface is now just "my tenant":
+
+- tenants are created by POST /auth/signup, nowhere else
+- there is no route that reads a tenant other than your own
+- deleting a tenant would cascade across every table, so it is left
+  out until there is a considered story for it
 """
 
-import uuid
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.features.auth.dependencies import get_current_user, require_role
 from app.features.tenants.models import Tenant
-from app.features.tenants.schemas import TenantCreate, TenantRead, TenantUpdate
+from app.features.tenants.schemas import TenantRead, TenantUpdate
+from app.features.users.models import User, UserRole
 
 router = APIRouter(prefix="/tenants", tags=["tenants"])
 
 
-def get_tenant_or_404(db: Session, tenant_id: uuid.UUID) -> Tenant:
-    tenant = db.get(Tenant, tenant_id)
-    if tenant is None:
-        raise HTTPException(status_code=404, detail="tenant not found")
-    return tenant
+def _get_own_tenant(db: Session, user: User) -> Tenant:
+    # A user cannot exist without its tenant (enforced by the FK), so
+    # this never returns None for an authenticated caller.
+    return db.get(Tenant, user.tenant_id)
 
 
-@router.post("", response_model=TenantRead, status_code=201)
-def create_tenant(payload: TenantCreate, db: Session = Depends(get_db)) -> Tenant:
-    tenant = Tenant(name=payload.name)
-    db.add(tenant)
-    db.commit()
-    db.refresh(tenant)
-    return tenant
-
-
-@router.get("", response_model=list[TenantRead])
-def list_tenants(db: Session = Depends(get_db)) -> list[Tenant]:
-    return db.query(Tenant).order_by(Tenant.created_at).all()
-
-
-@router.get("/{tenant_id}", response_model=TenantRead)
-def get_tenant(tenant_id: uuid.UUID, db: Session = Depends(get_db)) -> Tenant:
-    return get_tenant_or_404(db, tenant_id)
-
-
-@router.patch("/{tenant_id}", response_model=TenantRead)
-def update_tenant(
-    tenant_id: uuid.UUID, payload: TenantUpdate, db: Session = Depends(get_db)
+@router.get("/me", response_model=TenantRead)
+def read_own_tenant(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> Tenant:
-    tenant = get_tenant_or_404(db, tenant_id)
+    return _get_own_tenant(db, user)
+
+
+@router.patch("/me", response_model=TenantRead)
+def update_own_tenant(
+    payload: TenantUpdate,
+    user: User = Depends(require_role(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> Tenant:
+    tenant = _get_own_tenant(db, user)
     if payload.name is not None:
         tenant.name = payload.name
     db.commit()
     db.refresh(tenant)
     return tenant
-
-
-@router.delete("/{tenant_id}", status_code=204)
-def delete_tenant(tenant_id: uuid.UUID, db: Session = Depends(get_db)) -> None:
-    tenant = get_tenant_or_404(db, tenant_id)
-    db.delete(tenant)
-    db.commit()

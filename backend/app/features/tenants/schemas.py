@@ -6,10 +6,6 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 
-class TenantCreate(BaseModel):
-    name: str
-
-
 class TenantUpdate(BaseModel):
     name: str | None = None
 

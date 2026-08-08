@@ -1,8 +1,8 @@
 """CRUD endpoints for machines.
 
-Nested under /tenants/{tenant_id}/machines, same reasoning as sites.
-A machine's site_id must belong to the same tenant — checked
-explicitly since there is no database constraint that can enforce
+Tenant scoping works exactly as in sites: it comes from the caller's
+token, never the URL. A machine's site_id must belong to the same
+tenant — checked explicitly, since no database constraint can express
 "this FK's tenant_id matches that FK's tenant_id" on its own.
 """
 
@@ -12,12 +12,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.features.auth.dependencies import get_current_user, require_role
 from app.features.machines.models import Machine
 from app.features.machines.schemas import MachineCreate, MachineRead, MachineUpdate
 from app.features.sites.models import Site
-from app.features.tenants.router import get_tenant_or_404
+from app.features.users.models import User, UserRole
 
-router = APIRouter(prefix="/tenants/{tenant_id}/machines", tags=["machines"])
+router = APIRouter(prefix="/machines", tags=["machines"])
+
+_can_write = require_role(UserRole.ADMIN, UserRole.MANAGER)
 
 
 def _get_machine_or_404(
@@ -41,12 +44,13 @@ def _assert_site_in_tenant(db: Session, tenant_id: uuid.UUID, site_id: uuid.UUID
 
 @router.post("", response_model=MachineRead, status_code=201)
 def create_machine(
-    tenant_id: uuid.UUID, payload: MachineCreate, db: Session = Depends(get_db)
+    payload: MachineCreate,
+    user: User = Depends(_can_write),
+    db: Session = Depends(get_db),
 ) -> Machine:
-    get_tenant_or_404(db, tenant_id)
-    _assert_site_in_tenant(db, tenant_id, payload.site_id)
+    _assert_site_in_tenant(db, user.tenant_id, payload.site_id)
     machine = Machine(
-        tenant_id=tenant_id,
+        tenant_id=user.tenant_id,
         site_id=payload.site_id,
         type=payload.type,
         name=payload.name,
@@ -59,11 +63,12 @@ def create_machine(
 
 
 @router.get("", response_model=list[MachineRead])
-def list_machines(tenant_id: uuid.UUID, db: Session = Depends(get_db)) -> list[Machine]:
-    get_tenant_or_404(db, tenant_id)
+def list_machines(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> list[Machine]:
     return (
         db.query(Machine)
-        .filter(Machine.tenant_id == tenant_id)
+        .filter(Machine.tenant_id == user.tenant_id)
         .order_by(Machine.created_at)
         .all()
     )
@@ -71,21 +76,23 @@ def list_machines(tenant_id: uuid.UUID, db: Session = Depends(get_db)) -> list[M
 
 @router.get("/{machine_id}", response_model=MachineRead)
 def get_machine(
-    tenant_id: uuid.UUID, machine_id: uuid.UUID, db: Session = Depends(get_db)
+    machine_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> Machine:
-    return _get_machine_or_404(db, tenant_id, machine_id)
+    return _get_machine_or_404(db, user.tenant_id, machine_id)
 
 
 @router.patch("/{machine_id}", response_model=MachineRead)
 def update_machine(
-    tenant_id: uuid.UUID,
     machine_id: uuid.UUID,
     payload: MachineUpdate,
+    user: User = Depends(_can_write),
     db: Session = Depends(get_db),
 ) -> Machine:
-    machine = _get_machine_or_404(db, tenant_id, machine_id)
+    machine = _get_machine_or_404(db, user.tenant_id, machine_id)
     if payload.site_id is not None:
-        _assert_site_in_tenant(db, tenant_id, payload.site_id)
+        _assert_site_in_tenant(db, user.tenant_id, payload.site_id)
         machine.site_id = payload.site_id
     if payload.type is not None:
         machine.type = payload.type
@@ -100,8 +107,10 @@ def update_machine(
 
 @router.delete("/{machine_id}", status_code=204)
 def delete_machine(
-    tenant_id: uuid.UUID, machine_id: uuid.UUID, db: Session = Depends(get_db)
+    machine_id: uuid.UUID,
+    user: User = Depends(_can_write),
+    db: Session = Depends(get_db),
 ) -> None:
-    machine = _get_machine_or_404(db, tenant_id, machine_id)
+    machine = _get_machine_or_404(db, user.tenant_id, machine_id)
     db.delete(machine)
     db.commit()
