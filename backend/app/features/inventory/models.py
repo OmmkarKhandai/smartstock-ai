@@ -17,7 +17,7 @@ moves that have no human operator.
 import enum
 import uuid
 
-from sqlalchemy import Enum, ForeignKey, Integer
+from sqlalchemy import CheckConstraint, Enum, ForeignKey, Integer, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -33,6 +33,29 @@ class TransactionType(str, enum.Enum):
 
 class Stock(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     __tablename__ = "stock"
+    __table_args__ = (
+        # One row per product-and-batch per position. Without this, two
+        # concurrent restocks both find "no existing row" and each insert
+        # one, silently splitting a level of 20 into 12 and 8 — a bug that
+        # only shows under load and cannot be reconstructed afterwards.
+        #
+        # nulls_not_distinct matters because batch_id is nullable and
+        # Postgres normally treats every NULL as unique, which would let
+        # untracked-batch stock duplicate freely. Needs Postgres 15+.
+        UniqueConstraint(
+            "tenant_id",
+            "machine_id",
+            "storage_position_id",
+            "product_id",
+            "batch_id",
+            name="uq_stock_position_product_batch",
+            postgresql_nulls_not_distinct=True,
+        ),
+        # Stock is a physical count; there is no such thing as -3 cans on
+        # a shelf. The engine checks before every decrement, and this is
+        # the backstop if a future code path forgets to.
+        CheckConstraint("quantity >= 0", name="ck_stock_quantity_non_negative"),
+    )
 
     machine_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("machines.id"), nullable=False, index=True
