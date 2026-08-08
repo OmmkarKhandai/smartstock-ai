@@ -28,6 +28,19 @@ from app.core.config import settings
 # their 200-character passphrase is fully protecting the account.
 MAX_PASSWORD_BYTES = 72
 
+# Tolerance for clocks that disagree. `iat` and `exp` are absolute
+# timestamps, so a verifier whose clock trails the issuer's sees a
+# just-issued token as "not yet valid" and rejects it. That is not
+# hypothetical: WSL2 periodically resyncs the guest clock to the host
+# and can step it backwards by a fraction of a second, which made this
+# project's own test suite fail roughly one run in five.
+#
+# Real deployments hit the same thing whenever the machine minting
+# tokens and the machine checking them drift apart. The leeway is
+# applied to exp as well, so tokens stay usable this much past expiry —
+# a fair trade at this scale.
+CLOCK_SKEW_LEEWAY = timedelta(seconds=30)
+
 
 class InvalidTokenError(Exception):
     """Raised when a token is malformed, expired, or badly signed."""
@@ -87,6 +100,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
             token,
             settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
+            leeway=CLOCK_SKEW_LEEWAY,
         )
     except jwt.PyJWTError as exc:
         raise InvalidTokenError(str(exc)) from exc
