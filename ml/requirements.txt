@@ -1,0 +1,13 @@
+# Pinned dependencies for the forecasting package.
+#
+# Deliberately NOT added to backend/requirements.txt. The API does not
+# forecast — this runs as a job and writes its conclusions back as
+# alerts, so the backend stays free of numpy and scikit-learn. That
+# matters on a free-tier deployment where the API image is the thing
+# being kept small.
+
+httpx==0.28.1
+scikit-learn==1.6.0
+
+# Testing
+pytest==8.3.4

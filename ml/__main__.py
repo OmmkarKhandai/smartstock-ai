@@ -1,0 +1,208 @@
+"""Command line entry point: `python -m ml`.
+
+Two subcommands:
+
+    python -m ml backtest --email <sim login>
+    python -m ml alerts   --email <sim login>
+
+`backtest` measures the models against each other on held-out history and
+prints the comparison. `alerts` fits the chosen model on all history,
+projects each machine forward to its stockout, and raises alerts.
+
+Run the simulator first to have any history to work with — it prints the
+login it created.
+"""
+
+import argparse
+import datetime
+import sys
+
+from ml.alerts import ALERT_TYPE, alerts_to_raise, project_stockout
+from ml.backtest import backtest
+from ml.client import DEFAULT_BASE_URL, ForecastingClient
+from ml.data import build_demand_series
+from ml.models import (
+    GradientBoostingForecaster,
+    SeasonalAverageForecaster,
+    default_forecasters,
+)
+
+SIMULATOR_PASSWORD = "simulated-hardware-1"
+
+MODELS = {
+    "seasonal_average": SeasonalAverageForecaster,
+    "gradient_boosting": GradientBoostingForecaster,
+}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m ml", description="Demand forecasting for SmartStock AI."
+    )
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
+    parser.add_argument(
+        "--email", required=True,
+        help="Login to read history from. The simulator prints one per run.",
+    )
+    parser.add_argument("--password", default=SIMULATOR_PASSWORD)
+    parser.add_argument("--tenant-id", default=None)
+    parser.add_argument(
+        "--history-days", type=int, default=14,
+        help="How far back to read the ledger (default 14).",
+    )
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    back = sub.add_parser("backtest", help="Compare models on held-out history.")
+    back.add_argument(
+        "--test-hours", type=int, default=24,
+        help="Hours held back for testing (default 24).",
+    )
+
+    alerts = sub.add_parser("alerts", help="Forecast and raise low-stock alerts.")
+    alerts.add_argument(
+        "--model", choices=sorted(MODELS), default="seasonal_average",
+        help="Model to forecast with (default seasonal_average).",
+    )
+    alerts.add_argument(
+        "--horizon-hours", type=int, default=24,
+        help="How far ahead to look for a stockout (default 24).",
+    )
+    alerts.add_argument(
+        "--include-info", action="store_true",
+        help="Also raise low-urgency alerts for stockouts beyond 12 hours.",
+    )
+    alerts.add_argument(
+        "--dry-run", action="store_true",
+        help="Print what would be raised without writing anything.",
+    )
+    return parser
+
+
+def _connect(args: argparse.Namespace) -> ForecastingClient:
+    client = ForecastingClient(base_url=args.base_url)
+    if not client.health():
+        raise SystemExit(
+            f"Backend not reachable at {args.base_url}. Start Postgres and "
+            "the API first."
+        )
+    client.login(args.email, args.password, args.tenant_id)
+    return client
+
+
+def _load_series(client: ForecastingClient, history_days: int):
+    until = datetime.datetime.now(datetime.timezone.utc)
+    since = until - datetime.timedelta(days=history_days)
+    sales = client.sales_history(since, until)
+    if not sales:
+        raise SystemExit(
+            "No sales in the ledger for that window. Run the simulator first."
+        )
+    return build_demand_series(sales, start=since, end=until), len(sales)
+
+
+def run_backtest(args: argparse.Namespace) -> int:
+    with _connect(args) as client:
+        series, sale_rows = _load_series(client, args.history_days)
+
+    print(f"sale rows          {sale_rows}")
+    try:
+        report = backtest(
+            series, test_buckets=args.test_hours, forecasters=default_forecasters()
+        )
+    except ValueError as error:
+        print(f"Cannot backtest: {error}", file=sys.stderr)
+        return 1
+
+    print(report.render())
+    print()
+    print(
+        "Note: the ledger records sales, not demand — a customer who found "
+        "an empty machine leaves no row. Series with a high zero-hour share "
+        "are partly measuring stockouts."
+    )
+    return 0
+
+
+def run_alerts(args: argparse.Namespace) -> int:
+    with _connect(args) as client:
+        series, _ = _load_series(client, args.history_days)
+        machines = {m["id"]: m for m in client.machines()}
+        products = {p["id"]: p for p in client.products()}
+
+        # Units on hand per machine and product, summed over batches.
+        on_hand: dict[tuple[str, str], float] = {}
+        for row in client.stock():
+            key = (row["machine_id"], row["product_id"])
+            on_hand[key] = on_hand.get(key, 0.0) + row["quantity"]
+
+        model_class = MODELS[args.model]
+        now = datetime.datetime.now(datetime.timezone.utc).replace(
+            minute=0, second=0, microsecond=0
+        )
+        horizon = [
+            now + datetime.timedelta(hours=h) for h in range(args.horizon_hours)
+        ]
+
+        projections = []
+        for key, demand_series in series.items():
+            model = model_class().fit(demand_series)
+            forecast = model.predict(horizon)
+            machine = machines.get(key.machine_id, {})
+            product = products.get(key.product_id, {})
+            projections.append(
+                project_stockout(
+                    machine_id=key.machine_id,
+                    product_id=key.product_id,
+                    machine_name=machine.get("name", key.machine_id[:8]),
+                    product_sku=product.get("sku", key.product_id[:8]),
+                    units_on_hand=on_hand.get((key.machine_id, key.product_id), 0.0),
+                    forecast=forecast,
+                    start=now,
+                )
+            )
+
+        already_open = client.open_alerts(alert_type=ALERT_TYPE)
+        wanted = alerts_to_raise(
+            projections, already_open, include_info=args.include_info
+        )
+
+        print(f"model              {args.model}")
+        print(f"series             {len(projections)}")
+        print(f"already open       {len(already_open)}")
+        print()
+        for projection in sorted(
+            projections,
+            key=lambda p: (p.hours_until_empty is None, p.hours_until_empty or 0.0),
+        ):
+            hours = projection.hours_until_empty
+            when = "beyond horizon" if hours is None else f"{hours:5.1f}h"
+            print(
+                f"  {projection.machine_name:<10} {projection.product_sku:<12} "
+                f"on hand {projection.units_on_hand:6.0f}  empties in {when}"
+            )
+
+        print()
+        if not wanted:
+            print("No new alerts to raise.")
+            return 0
+
+        for alert in wanted:
+            if args.dry_run:
+                print(f"  would raise [{alert['severity']}] {alert['message']}")
+            else:
+                client.create_alert(alert)
+                print(f"  raised [{alert['severity']}] {alert['message']}")
+
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "backtest":
+        return run_backtest(args)
+    return run_alerts(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
