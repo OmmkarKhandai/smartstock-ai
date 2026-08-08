@@ -37,7 +37,15 @@ smartstock-ai/            <- the actual git repo (this folder)
     runner.py             the tick loop
     __main__.py           python -m simulator
     tests/                own pytest.ini; needs no database
-  ml/                     ML models (not started, M6+)
+  ml/                     demand forecasting (M6) — an API client
+    data.py               ledger -> hourly demand series
+    features.py           calendar features (circular hour/day encoding)
+    models.py             mean / seasonal-average / gradient boosting
+    backtest.py           time-ordered split, MAE/RMSE/bias/skill
+    alerts.py             forecast -> hours-to-stockout -> alerts
+    client.py             the API calls the job needs
+    __main__.py           python -m ml {backtest,alerts}
+    tests/                own pytest.ini; needs no database
   docs/adr/               architecture decision records
   docker-compose.yml      Postgres 16 service
   .env / .env.example     environment configuration
@@ -61,6 +69,10 @@ Backend uses **feature-based organisation**: `backend/app/core/`
   `parent_position_id`. (See ADR-002.)
 - All data scoped by `tenant_id` — strict multi-tenant isolation.
 - `transactions` and `sensor_readings` are insert-only (immutable).
+- Records that describe an event carry **both** its event time and its
+  write time: `transactions.occurred_at` / `sensor_readings.recorded_at`
+  alongside `created_at`. A machine reporting late must not have its
+  history moved to the moment it reconnected (added in M6).
 - `products` has both `sku` (tenant's internal code) and `barcode`
   (nullable EAN/UPC), unique per `(tenant_id, barcode)`.
 - `batches` table holds expiry/lot data; `stock` references `batch_id`.
@@ -77,7 +89,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 
 **Do not add features or dependencies beyond the current milestone.**
 
-## Current status — M5 complete
+## Current status — M6 complete
 Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 
 **M1 (project skeleton) is done.** What now exists:
@@ -310,11 +322,105 @@ Simulator tests run separately (they need no database):
 cd simulator && ../backend/.venv/bin/python -m pytest -q
 ```
 
-168 backend tests and 46 simulator tests pass. `alembic check` reports
-no drift. M5 added no dependency to the backend; the simulator needs
-only `httpx`.
+**M6 (demand forecasting) is done.** What now exists:
+- `features/alerts/router.py` — `POST/GET/PATCH /alerts`. The first
+  **mutable** record in the project: an alert's whole life is being
+  raised, acknowledged and resolved, so unlike transactions and sensor
+  readings it does have a PATCH. Permissions split by *what* changes —
+  anyone may move the status (the person who refilled the machine should
+  be able to close the alert about it), but severity and message alter
+  what the alert claims, so those need a manager.
+- `transactions.occurred_at` — see the timeline note below.
+- `GET /transactions` is now bounded (limit + `since`/`until`) and orders
+  by `occurred_at`. It used to return every row a tenant had.
+- `ml/` — `data.py`, `features.py`, `models.py`, `backtest.py`,
+  `alerts.py`, `client.py`, `__main__.py`, own `pytest.ini`.
 
-Next up: **M6 (demand forecasting)**.
+### The timeline bug M6 uncovered
+`sensor_readings` has separated event time (`recorded_at`) from write
+time (`created_at`) since M2. **`transactions` never did.** Measured on
+simulator output: a full simulated day of sales spanned *eight seconds*
+of `created_at`, while the same run's sensor readings correctly spanned
+23h45m. There was no timeline to forecast on.
+
+Not just a simulator problem — a machine offline for an hour syncs its
+sales afterwards, and all of them would be stamped at the sync.
+`occurred_at` now carries event time, defaulting to now for a machine
+reporting live, with the same 5-minute clock-skew allowance as sensors.
+`stock_movements` is deliberately left alone: it plays no part in demand
+forecasting, and widening the change without need would be worse than
+the small inconsistency.
+
+### Always have a baseline
+Three models are compared, and the comparison is the point. Measured on
+14 days of simulated history (4 series, 337 train buckets, 48 test):
+
+| model | MAE | skill vs baseline |
+|---|---|---|
+| `seasonal_average` | 1.477 | +0.0% (is the baseline) |
+| `gradient_boosting` | 1.782 | **−20.7%** |
+| `mean` | 2.231 | −51.1% |
+
+**Gradient boosting is worse than the simple baseline here**, and that
+is reported rather than buried. Simulated demand is
+`hour × weekday × Poisson`, so a seasonal average is close to optimal
+and a flexible learner on a few hundred points fits noise. It would need
+more history or lag features to earn its cost.
+
+Other deliberate choices in the measurement:
+- **The split is always in time order.** Shuffling a time series lets a
+  model train on the future and score beautifully on a forecast it could
+  never have made.
+- **Skill reads `n/a`, not `0.0`, when the baseline is perfect.** A
+  printed 0.0 looks like parity with a baseline that made no error; the
+  ratio is undefined.
+- **No MAPE.** Demand series are full of zero hours and percentage error
+  divides by the actual, so one quiet hour gives an infinite score.
+- **Bias is reported beside MAE**, because a model fitted on censored
+  sales is expected to run low and MAE hides direction. All three do.
+- **Empty hours are zeros, not gaps.** Dropping quiet hours would teach
+  a model demand is never low, and it would forecast a busy afternoon at
+  four in the morning.
+
+### The limitation M6 does not fix
+**The ledger records sales, not demand.** A customer who found an empty
+machine leaves no row, so the series is *censored* — it is the minimum
+of true demand and what stock allowed. Models therefore under-forecast
+exactly the machines that stock out most, which are the ones most in
+need of a good forecast. `ml.data` reports each series' zero-hour share
+so the bias is visible rather than silently baked in. Fixing it properly
+means recording unmet demand at the point of sale: a schema change, and
+not this milestone's job.
+
+### Running the forecasting job
+Needs Postgres, the API, and some history (run the simulator first — it
+prints the login it created):
+```bash
+backend/.venv/bin/python -m ml --email <sim login> backtest --test-hours 48
+backend/.venv/bin/python -m ml --email <sim login> alerts --dry-run
+backend/.venv/bin/python -m ml --email <sim login> alerts
+```
+`alerts` projects stock against forecast demand, reports hours-to-
+stockout, and raises alerts with severity by *urgency* not size — a
+machine emptying in two hours is urgent whether it is short by 5 or 50.
+Re-running raises nothing while an equivalent alert is still open; that
+policy lives in the job, not the API.
+
+**scikit-learn stays out of `backend/requirements.txt`** — the API does
+not forecast, so its image keeps no numpy or sklearn. Install with
+`backend/.venv/bin/pip install -r ml/requirements.txt`.
+
+Tests run per package (simulator and ml need no database):
+```bash
+cd backend && .venv/bin/python -m pytest -q      # 192
+cd simulator && ../backend/.venv/bin/python -m pytest -q   # 50
+cd ml && ../backend/.venv/bin/python -m pytest -q          # 62
+```
+
+`alembic check` reports no drift.
+
+Next up: **M7 (predictive maintenance)** — the simulator already emits
+the failing-chiller signal it needs.
 
 ## Development setup
 
