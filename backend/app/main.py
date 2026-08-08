@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from app.features.auth.router import router as auth_router
 from app.features.health.router import router as health_router
+from app.features.machines.position_router import router as positions_router
 from app.features.machines.router import router as machines_router
 from app.features.products.batch_router import router as batches_router
 from app.features.products.router import router as products_router
@@ -22,5 +23,6 @@ app.include_router(users_router)
 app.include_router(tenants_router)
 app.include_router(sites_router)
 app.include_router(machines_router)
+app.include_router(positions_router)
 app.include_router(products_router)
 app.include_router(batches_router)

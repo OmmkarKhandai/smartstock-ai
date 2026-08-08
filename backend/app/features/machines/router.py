@@ -21,7 +21,7 @@ from app.features.users.models import User
 router = APIRouter(prefix="/machines", tags=["machines"])
 
 
-def _get_machine_or_404(
+def get_machine_or_404(
     db: Session, tenant_id: uuid.UUID, machine_id: uuid.UUID
 ) -> Machine:
     machine = (
@@ -78,7 +78,7 @@ def get_machine(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Machine:
-    return _get_machine_or_404(db, user.tenant_id, machine_id)
+    return get_machine_or_404(db, user.tenant_id, machine_id)
 
 
 @router.patch("/{machine_id}", response_model=MachineRead)
@@ -88,7 +88,7 @@ def update_machine(
     user: User = Depends(require_manager),
     db: Session = Depends(get_db),
 ) -> Machine:
-    machine = _get_machine_or_404(db, user.tenant_id, machine_id)
+    machine = get_machine_or_404(db, user.tenant_id, machine_id)
     if payload.site_id is not None:
         _assert_site_in_tenant(db, user.tenant_id, payload.site_id)
         machine.site_id = payload.site_id
@@ -109,6 +109,6 @@ def delete_machine(
     user: User = Depends(require_manager),
     db: Session = Depends(get_db),
 ) -> None:
-    machine = _get_machine_or_404(db, user.tenant_id, machine_id)
+    machine = get_machine_or_404(db, user.tenant_id, machine_id)
     db.delete(machine)
     db.commit()
