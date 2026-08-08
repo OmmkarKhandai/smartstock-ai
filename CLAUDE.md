@@ -28,8 +28,15 @@ smartstock-ai/            <- the actual git repo (this folder)
     requirements.txt      pinned dependencies
     pytest.ini            pytest config
     alembic.ini            Alembic config (DB URL set dynamically in env.py)
-  frontend/               React + TS (not started)
-  simulator/              hardware simulator (not started, M5)
+  frontend/               React + TS (not started, M9)
+  simulator/              hardware simulator (M5) — an API client
+    config.py             one object describes a whole run
+    devices.py            demand + sensor behaviour (pure, no HTTP)
+    client.py             the API calls the simulator needs
+    scenario.py           seeds tenant/site/products/machines/stock
+    runner.py             the tick loop
+    __main__.py           python -m simulator
+    tests/                own pytest.ini; needs no database
   ml/                     ML models (not started, M6+)
   docs/adr/               architecture decision records
   docker-compose.yml      Postgres 16 service
@@ -70,7 +77,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 
 **Do not add features or dependencies beyond the current milestone.**
 
-## Current status — M4 complete
+## Current status — M5 complete
 Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 
 **M1 (project skeleton) is done.** What now exists:
@@ -233,9 +240,81 @@ floor work. An `adjustment` overrules those events and can paper over
 shrinkage, so it needs a manager; a movement cannot change how much
 stock exists in total, so it does not.
 
-150 tests pass. `alembic check` reports no drift.
+**M5 (hardware simulator) is done.** What now exists:
+- `features/sensors/router.py` — `POST /sensor-readings` and
+  `GET /sensor-readings`, the ingest half of M5 (M7 is the prediction
+  work). Insert-only, so no PATCH or DELETE.
+  - **POST is batch-native**: it takes a list even of one. A single
+    simulated site is three sensors on a dozen machines every tick, and
+    one request per reading would be thousands of round trips.
+    All-or-nothing, so a caller always knows what to resend.
+  - `recorded_at` (device clock) stays distinct from `created_at`
+    (database write). A simulator replaying a week in a minute makes
+    them differ by design. Device clocks get 5 minutes of skew, the same
+    concession `core/security.py` makes for JWT `iat`.
+  - `GET` is bounded by `limit` (500 default, 5000 max) — readings grow
+    without limit and no query should be able to ask for the table.
+- `simulator/` — a **client of the API, not a second door into the
+  database**. Running it exercises the endpoints; anything it cannot
+  express is a gap in the API.
+  - `config.py` — one frozen object describes a whole run.
+  - `devices.py` — pure logic: given a moment and a generator, what was
+    demanded and what did the sensors read. No HTTP, so its tests run in
+    under a second.
+  - `client.py` — only the calls the simulator needs. A 409 from the
+    engine is returned, not raised: a machine running dry is an ordinary
+    event.
+  - `scenario.py` — creates tenant, site, products, two batches each,
+    machines, positions and opening stock.
+  - `runner.py` — the tick loop.
 
-Next up: **M5 (hardware simulator)**.
+### Two properties the simulator is built around
+**Demand has shape.** Sales follow an hour-of-day curve (quiet
+overnight, lunch peak) times a day-of-week multiplier. M6 needs genuine
+seasonality to forecast; flat random demand would make every forecast
+look equally good. The hourly curve is normalised to mean 1.0 so
+`mean_sales_per_hour` stays meaningful; the weekday multiplier is left
+unnormalised because weekends really are quieter. Counts are Poisson,
+since they are counts of independent arrivals.
+
+**Some machines degrade.** Each carries a hidden `wear` that climbs per
+tick; sensors drift from baseline in proportion. A failing chiller
+climbs from ~4°C past 13°C and vibrates harder — the signal M7 has to
+learn. The seed fixes which machines fail.
+
+### Determinism is per machine and per concern
+Each machine has its **own** generators, seeded from the run seed and
+its index, so adding a fourth vending machine does not change what the
+first three do. Demand and sensors use **separate** streams: sensor
+draws depend on sales, so a shared stream let a stockout silently shift
+every later demand figure (two runs of one seed disagreed, 272 vs 257).
+Demand must be exogenous or M6 would forecast a signal its own stock
+outcomes had disturbed.
+
+### Running the simulator
+Needs Postgres and the API running (see above), then from the repo root:
+```bash
+backend/.venv/bin/python -m simulator --ticks 96 --seed 20260808
+# --tick-minutes 15   simulated minutes per tick (the clock is simulated,
+#                     so a week of history takes seconds to generate)
+# --vending-machines / --smart-shelves / --warehouses
+# --failing-fraction 0.25   share of machines given a degrading component
+```
+Each run signs up **its own tenant**, so it never touches existing data
+and prints the login it created. Stock is read back from the API each
+tick rather than tallied locally, so a disagreement with the backend
+would surface instead of hiding.
+
+Simulator tests run separately (they need no database):
+```bash
+cd simulator && ../backend/.venv/bin/python -m pytest -q
+```
+
+168 backend tests and 46 simulator tests pass. `alembic check` reports
+no drift. M5 added no dependency to the backend; the simulator needs
+only `httpx`.
+
+Next up: **M6 (demand forecasting)**.
 
 ## Development setup
 
@@ -274,7 +353,10 @@ POST /transactions     {machine_id, storage_position_id, product_id,
 GET  /stock?machine_id=...
 POST /stock-movements  {from_position_id, to_position_id,
                         product_id, quantity}
+POST /sensor-readings  {readings: [{machine_id, sensor_type,
+                                    value, recorded_at}]}
 ```
+The simulator does exactly this sequence — see "Running the simulator".
 
 ### Start Postgres
 From the repo root:
