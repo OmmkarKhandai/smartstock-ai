@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+from app.core.logging import configure_logging
+from app.core.middleware import RequestContextMiddleware
 
 from app.features.alerts.router import router as alerts_router
 from app.features.auth.router import router as auth_router
@@ -27,7 +29,14 @@ from app.features.sites.router import router as sites_router
 from app.features.tenants.router import router as tenants_router
 from app.features.users.router import router as users_router
 
+configure_logging(settings.log_level)
+
 app = FastAPI(title="SmartStock AI", version="0.1.0")
+
+# Added first so it is the outermost middleware: it must see the request
+# before anything else can reject it, and the response after everything
+# else has shaped it. A CORS rejection is still a request worth counting.
+app.add_middleware(RequestContextMiddleware)
 
 # Named origins only, never "*". The API authenticates with a bearer
 # token, so a wildcard would let any page a logged-in user happens to

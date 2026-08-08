@@ -47,9 +47,12 @@ USER smartstock
 
 EXPOSE 8000
 
-# Hits the real health endpoint, which runs SELECT 1 — so an unhealthy
-# database makes the container unhealthy rather than merely quiet.
+# Liveness, not readiness. Docker restarts an unhealthy container, and a
+# database blip should not restart an application that is working
+# perfectly well — during a database incident, a fleet of cold starts is
+# the last thing wanted. Readiness (/health, which does check the
+# database) is for a load balancer deciding where to send traffic.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://localhost:8000/health || exit 1
+    CMD curl -fsS http://localhost:8000/health/live || exit 1
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

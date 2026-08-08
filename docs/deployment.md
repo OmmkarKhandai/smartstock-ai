@@ -97,11 +97,64 @@ Two things to change before any real deployment:
 2. **Serve over HTTPS.** The token is a bearer credential; over plain
    HTTP anyone on the path can read and reuse it.
 
+## Observability
+
+**Logs are JSON on stdout**, one object per line, because the first thing
+anyone does with production logs is search them. `grep` on prose works
+until you need "every 500 for tenant X in the last hour".
+
+Every line from one request carries the same `request_id`, held in a
+`ContextVar` so concurrent requests cannot read each other's. The id is
+returned in the `X-Request-Id` response header, so a user reporting "it
+failed" can hand over the one string that finds it — and an inbound
+`X-Request-Id` is reused, so a trace survives a proxy. Once a request is
+authenticated the `tenant_id` is attached too.
+
+**Nothing logs credentials or bodies.** No `Authorization` header, no
+request body, no query string. A bearer token in a log file is a live
+credential in whatever ingested that log, readable by everyone with
+access and outliving its own expiry in backups; bodies carry passwords
+on the signup and login paths. There are tests asserting a token and a
+password never appear in any log record.
+
+**`/metrics`** exposes request counts, unhandled exceptions and a latency
+histogram in Prometheus text format. Two deliberate constraints:
+
+- **No tenant label, ever.** The endpoint is scraped unauthenticated, so
+  a tenant label publishes the customer list — and it multiplies series
+  count by the number of tenants, which is how a metrics backend falls
+  over.
+- **Routes are templates, not paths.** `/machines/{machine_id}`, not
+  `/machines/9f3c…`, or every id ever requested becomes its own series.
+  Unmatched requests collapse to `route="unmatched"` so a 404 scan
+  cannot mint series either.
+
+Put `/metrics` on an internal network. It is unauthenticated by design,
+as scrapers generally are.
+
+### Liveness and readiness are different questions
+
+| Endpoint | Asks | Touches the database |
+|---|---|---|
+| `/health/live` | is this process working? | **no** |
+| `/health` | should this instance get traffic? | yes |
+
+Answering both with one endpoint causes outages rather than revealing
+them. If liveness also checked the database, one database blip would
+fail every replica's liveness probe simultaneously and the orchestrator
+would restart the whole fleet — during a database incident, when a
+stampede of cold starts helps least. The app was fine; its dependency
+was not. The container `HEALTHCHECK` uses `/health/live` for exactly
+this reason; a load balancer should use `/health`.
+
 ## Known gaps
 
 - No CD workflow — CI builds images but pushes nowhere, since there is no
   registry to push to.
-- No log aggregation or metrics.
+- No log *aggregation*: the app emits structured JSON on stdout and
+  exposes `/metrics`, but nothing here ships them anywhere. That is a
+  deployment concern (a log driver, a Prometheus scrape config) rather
+  than an application one.
 - Tokens have no refresh or revocation: they expire after 60 minutes and
   that is the whole story. Deactivating a user takes effect immediately
   because `get_current_user` re-reads the user on every request, which

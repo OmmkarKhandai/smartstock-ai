@@ -15,6 +15,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.logging import tenant_id_var
 from app.core.security import InvalidTokenError, decode_access_token
 from app.features.users.models import User, UserRole
 
@@ -58,6 +59,12 @@ def get_current_user(
     if user is None or not user.is_active:
         raise _UNAUTHORISED
 
+    # Every log line for the rest of this request carries the tenant, so
+    # "what went wrong for this customer" is a search rather than an
+    # archaeology exercise. Set here because this is the first point the
+    # tenant is known *and verified* — trusting the token's claim without
+    # the database lookup would let a stale token mislabel the logs.
+    tenant_id_var.set(str(user.tenant_id))
     return user
 
 

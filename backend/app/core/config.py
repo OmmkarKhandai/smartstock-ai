@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # credentials.
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # DEBUG is useful locally and expensive in production, where it logs
+    # every SQL statement's surroundings and buries the lines that matter.
+    log_level: str = "INFO"
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
