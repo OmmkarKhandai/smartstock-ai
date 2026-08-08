@@ -6,6 +6,7 @@ each feature owns its own router under app/features/<feature>/.
 
 from fastapi import FastAPI
 
+from app.features.alerts.router import router as alerts_router
 from app.features.auth.router import router as auth_router
 from app.features.health.router import router as health_router
 from app.features.inventory.router import router as inventory_router
@@ -34,3 +35,4 @@ app.include_router(batches_router)
 app.include_router(inventory_router)
 app.include_router(stock_movements_router)
 app.include_router(sensors_router)
+app.include_router(alerts_router)

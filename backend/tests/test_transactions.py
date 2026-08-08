@@ -258,6 +258,40 @@ def test_the_ledger_cannot_be_edited_or_deleted(client, depot):
     ).status_code == 404
 
 
+def test_the_ledger_limit_is_bounded(client, depot):
+    """The ledger only grows, so a read can't ask for all of it."""
+    for _ in range(5):
+        depot["transact"]("restock", 1, depot["shelf"])
+
+    capped = client.get(
+        "/transactions", params={"limit": 3}, headers=depot["headers"]
+    ).json()
+
+    assert len(capped) == 3
+    assert client.get(
+        "/transactions", params={"limit": 999_999}, headers=depot["headers"]
+    ).status_code == 422
+
+
+def test_the_ledger_can_be_read_in_a_time_window(client, depot):
+    import datetime
+
+    depot["transact"]("restock", 5, depot["shelf"])
+    future = (
+        datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+    ).isoformat()
+    past = (
+        datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+    ).isoformat()
+
+    assert client.get(
+        "/transactions", params={"since": past}, headers=depot["headers"]
+    ).json()
+    assert client.get(
+        "/transactions", params={"since": future}, headers=depot["headers"]
+    ).json() == []
+
+
 def test_filter_the_ledger_by_type(client, depot):
     depot["transact"]("restock", 10, depot["shelf"])
     depot["transact"]("sale", -1, depot["shelf"])

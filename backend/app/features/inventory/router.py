@@ -19,6 +19,7 @@ moved. Movements are the opposite case: `stock_movements` has no
 batch_id, so the engine chooses there. See stock_movement_router.
 """
 
+import datetime
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -41,6 +42,11 @@ from app.features.inventory.service import (
 from app.features.users.models import User, UserRole
 
 router = APIRouter(tags=["inventory"])
+
+# The ledger only grows, so reads are bounded. Same reasoning as
+# sensor_readings, and the same numbers, for consistency.
+DEFAULT_LIMIT = 500
+MAX_LIMIT = 5000
 
 
 @router.get("/stock", response_model=list[StockRead])
@@ -136,10 +142,23 @@ def list_transactions(
     storage_position_id: uuid.UUID | None = None,
     product_id: uuid.UUID | None = None,
     type: TransactionType | None = None,
+    since: datetime.datetime | None = Query(
+        default=None, description="Only transactions recorded at or after this time."
+    ),
+    until: datetime.datetime | None = Query(
+        default=None, description="Only transactions recorded strictly before this time."
+    ),
+    limit: int = Query(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Transaction]:
-    """The ledger, newest first."""
+    """The ledger, newest first.
+
+    The window and limit exist because the ledger only ever grows. This
+    endpoint used to return every row a tenant had, which was fine at a
+    few hundred and would not have been at a few million — and M6's
+    forecasting reads history in windows anyway.
+    """
     query = db.query(Transaction).filter(Transaction.tenant_id == user.tenant_id)
     if machine_id is not None:
         query = query.filter(Transaction.machine_id == machine_id)
@@ -149,4 +168,8 @@ def list_transactions(
         query = query.filter(Transaction.product_id == product_id)
     if type is not None:
         query = query.filter(Transaction.type == type)
-    return query.order_by(Transaction.created_at.desc()).all()
+    if since is not None:
+        query = query.filter(Transaction.created_at >= since)
+    if until is not None:
+        query = query.filter(Transaction.created_at < until)
+    return query.order_by(Transaction.created_at.desc()).limit(limit).all()
