@@ -70,7 +70,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 
 **Do not add features or dependencies beyond the current milestone.**
 
-## Current status — M3 complete
+## Current status — M4 complete
 Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 
 **M1 (project skeleton) is done.** What now exists:
@@ -159,19 +159,83 @@ Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 - **No migration was needed** — M2 already created `hashed_password`,
   `role` and `is_active` on `users`. `alembic check` reports no drift.
 
+**M4 (inventory engine) is done.** What now exists:
+- **Catalogue** — `features/products/`:
+  - `/products` — `sku` required, `barcode` optional, both unique per
+    tenant. Clashes return 409 rather than an IntegrityError becoming a
+    500. Null barcodes never clash: Postgres treats nulls as distinct.
+  - `/batches` (`batch_router.py`) — one delivery or production run per
+    row, carrying the lot code and expiry. `?expires_before=` answers
+    "what needs attention this week?"; undated batches are excluded and
+    sort last, because an unknown expiry is not an imminent one.
+- **Layout** — `features/machines/position_router.py`:
+  - `/positions` and `/positions/tree` build the ADR-002 nesting. A
+    position and its parent must sit on the same machine, and
+    re-parenting refuses anything that would form a cycle. The tree is
+    assembled from one query, not a query per level.
+- **The engine** — `features/inventory/`:
+  - `service.py` holds every rule that changes a level, so the two
+    routers on top cannot drift apart.
+  - `POST /transactions` is the **only** way a stock level changes. It
+    writes the immutable ledger row and moves the running total in one
+    database transaction.
+  - `GET /stock` reads levels (`include_empty=true` to see zeroed rows).
+  - `POST /stock-movements` walks goods between positions, **first
+    expiry first out**.
+
+### The invariant M4 rests on
+**A position's stock level is the sum of its transactions.**
+`transactions` is insert-only, so it is the record of truth;
+`stock.quantity` is a running total kept beside it because recomputing
+every level from full history on each read would not survive a real
+warehouse.
+
+That only holds if quantities are **signed deltas**, so the sign is
+validated per type rather than inferred:
+
+| type | sign | meaning |
+|---|---|---|
+| `restock` | must be positive | goods arriving |
+| `sale` | must be negative | goods leaving |
+| `adjustment` | must be non-zero | a correction after a count |
+
+Recording a sale as `+3` is the easiest possible way to corrupt the
+ledger, and it is a 400.
+
+Levels cannot go negative — the engine checks, and a CHECK constraint
+backs it up. Stock rows are locked with `SELECT ... FOR UPDATE` before
+changing, so two simultaneous sales cannot both read 10, both write 9,
+and lose one. `UNIQUE ... NULLS NOT DISTINCT` keeps one row per
+product-and-batch per position; without `NULLS NOT DISTINCT`,
+untracked-batch stock would duplicate freely.
+
+**Why transactions name a batch but movements do not:**
+`transactions.batch_id` exists, so a transaction says exactly which
+batch moved. `stock_movements` has no `batch_id`, so a movement cannot
+— rather than ask for a lot the row cannot keep, the engine consumes
+FEFO and preserves batch identity at the destination.
+
 ### Role permissions
 | | ADMIN | MANAGER | STAFF |
 |---|---|---|---|
-| Read sites / machines / own user | yes | yes | yes |
-| Write sites / machines | yes | yes | no |
+| Read anything in the tenant | yes | yes | yes |
+| Record `sale` / `restock` | yes | yes | yes |
+| Move stock between positions | yes | yes | yes |
+| Record an `adjustment` | yes | yes | **no** |
+| Write sites / machines / positions | yes | yes | no |
+| Write products / batches | yes | yes | no |
 | List users | yes | yes | no |
 | Create / update / delete users | yes | no | no |
 | Rename the tenant | yes | no | no |
 
-64 tests pass, across
-`test_{security,auth,users,tenants,sites,machines,health}.py`.
+STAFF can record sales, restocks and movements because that is the
+floor work. An `adjustment` overrules those events and can paper over
+shrinkage, so it needs a manager; a movement cannot change how much
+stock exists in total, so it does not.
 
-Next up: **M4 (inventory engine)**.
+150 tests pass. `alembic check` reports no drift.
+
+Next up: **M5 (hardware simulator)**.
 
 ## Development setup
 
@@ -196,6 +260,20 @@ curl -X POST localhost:8000/auth/signup -H 'Content-Type: application/json' \
   -d '{"tenant_name":"Acme","email":"admin@example.com","password":"supersecret123"}'
 
 curl localhost:8000/sites -H "Authorization: Bearer <access_token>"
+```
+
+A minimal end-to-end inventory flow:
+```
+POST /sites            {name}                    -> site_id
+POST /machines         {site_id, type, name}     -> machine_id
+POST /positions        {machine_id, code}        -> position_id
+POST /products         {sku, name}               -> product_id
+POST /batches          {product_id, batch_code, expiry_date}
+POST /transactions     {machine_id, storage_position_id, product_id,
+                        type: "restock", quantity: 20}
+GET  /stock?machine_id=...
+POST /stock-movements  {from_position_id, to_position_id,
+                        product_id, quantity}
 ```
 
 ### Start Postgres
