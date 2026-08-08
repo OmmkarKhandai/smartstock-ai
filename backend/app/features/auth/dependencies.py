@@ -77,3 +77,9 @@ def require_role(*allowed_roles: UserRole) -> Callable[[User], User]:
         return user
 
     return check_role
+
+
+# The two gates the whole app uses, built once so every feature applies
+# the same policy — a per-router copy would eventually drift.
+require_admin = require_role(UserRole.ADMIN)
+require_manager = require_role(UserRole.ADMIN, UserRole.MANAGER)

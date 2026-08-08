@@ -1,4 +1,4 @@
-"""CRUD endpoints for sites.
+﻿"""CRUD endpoints for sites.
 
 The tenant comes from the caller's token, never from the URL or the
 request body. That is the whole point of the M3 change: a client has no
@@ -15,15 +15,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.features.auth.dependencies import get_current_user, require_role
+from app.features.auth.dependencies import get_current_user, require_manager
 from app.features.sites.models import Site
 from app.features.sites.schemas import SiteCreate, SiteRead, SiteUpdate
-from app.features.users.models import User, UserRole
+from app.features.users.models import User
 
 router = APIRouter(prefix="/sites", tags=["sites"])
-
-# Anyone in the tenant may read; only admins and managers may write.
-_can_write = require_role(UserRole.ADMIN, UserRole.MANAGER)
 
 
 def _get_site_or_404(db: Session, tenant_id: uuid.UUID, site_id: uuid.UUID) -> Site:
@@ -40,7 +37,7 @@ def _get_site_or_404(db: Session, tenant_id: uuid.UUID, site_id: uuid.UUID) -> S
 @router.post("", response_model=SiteRead, status_code=201)
 def create_site(
     payload: SiteCreate,
-    user: User = Depends(_can_write),
+    user: User = Depends(require_manager),
     db: Session = Depends(get_db),
 ) -> Site:
     site = Site(tenant_id=user.tenant_id, name=payload.name, address=payload.address)
@@ -75,7 +72,7 @@ def get_site(
 def update_site(
     site_id: uuid.UUID,
     payload: SiteUpdate,
-    user: User = Depends(_can_write),
+    user: User = Depends(require_manager),
     db: Session = Depends(get_db),
 ) -> Site:
     site = _get_site_or_404(db, user.tenant_id, site_id)
@@ -91,7 +88,7 @@ def update_site(
 @router.delete("/{site_id}", status_code=204)
 def delete_site(
     site_id: uuid.UUID,
-    user: User = Depends(_can_write),
+    user: User = Depends(require_manager),
     db: Session = Depends(get_db),
 ) -> None:
     site = _get_site_or_404(db, user.tenant_id, site_id)

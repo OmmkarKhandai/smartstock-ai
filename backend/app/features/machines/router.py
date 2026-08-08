@@ -1,4 +1,4 @@
-"""CRUD endpoints for machines.
+﻿"""CRUD endpoints for machines.
 
 Tenant scoping works exactly as in sites: it comes from the caller's
 token, never the URL. A machine's site_id must belong to the same
@@ -12,15 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.features.auth.dependencies import get_current_user, require_role
+from app.features.auth.dependencies import get_current_user, require_manager
 from app.features.machines.models import Machine
 from app.features.machines.schemas import MachineCreate, MachineRead, MachineUpdate
 from app.features.sites.models import Site
-from app.features.users.models import User, UserRole
+from app.features.users.models import User
 
 router = APIRouter(prefix="/machines", tags=["machines"])
-
-_can_write = require_role(UserRole.ADMIN, UserRole.MANAGER)
 
 
 def _get_machine_or_404(
@@ -45,7 +43,7 @@ def _assert_site_in_tenant(db: Session, tenant_id: uuid.UUID, site_id: uuid.UUID
 @router.post("", response_model=MachineRead, status_code=201)
 def create_machine(
     payload: MachineCreate,
-    user: User = Depends(_can_write),
+    user: User = Depends(require_manager),
     db: Session = Depends(get_db),
 ) -> Machine:
     _assert_site_in_tenant(db, user.tenant_id, payload.site_id)
@@ -87,7 +85,7 @@ def get_machine(
 def update_machine(
     machine_id: uuid.UUID,
     payload: MachineUpdate,
-    user: User = Depends(_can_write),
+    user: User = Depends(require_manager),
     db: Session = Depends(get_db),
 ) -> Machine:
     machine = _get_machine_or_404(db, user.tenant_id, machine_id)
@@ -108,7 +106,7 @@ def update_machine(
 @router.delete("/{machine_id}", status_code=204)
 def delete_machine(
     machine_id: uuid.UUID,
-    user: User = Depends(_can_write),
+    user: User = Depends(require_manager),
     db: Session = Depends(get_db),
 ) -> None:
     machine = _get_machine_or_404(db, user.tenant_id, machine_id)
