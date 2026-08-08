@@ -123,10 +123,19 @@ def _serve_demand(
         _record_sales(client, device, plan, rows, sold, moment)
         stats.sold += sold
     if demand > sold:
-        # Demand that arrived with nothing to sell. Tracking it is the
-        # point of simulating stockouts at all — it is the cost of the
-        # restocking policy, and invisible in the transaction log.
+        # Demand that arrived with nothing to sell. Recorded through the
+        # API, not just counted locally: the transaction log cannot show
+        # it, so without this row the history says nobody wanted
+        # anything — and a forecast fitted on that under-predicts exactly
+        # the machines that keep running dry.
         stats.lost_to_stockout += demand - sold
+        client.post_unmet_demand(
+            machine_id=device.machine_id or "",
+            product_id=plan.product_id,
+            units=demand - sold,
+            storage_position_id=device.position_id,
+            occurred_at=moment,
+        )
 
     remaining = available - sold
     if remaining <= config.restock_threshold:
@@ -224,6 +233,7 @@ def _restock(
         to_position_id=device.position_id or "",
         product_id=plan.product_id,
         quantity=wanted,
+        occurred_at=moment,
     )
     if not response.is_success:
         return 0

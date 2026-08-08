@@ -27,17 +27,26 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.features.auth.dependencies import get_current_user
-from app.features.inventory.models import Stock, Transaction, TransactionType
+from app.features.inventory.models import (
+    Stock,
+    Transaction,
+    TransactionType,
+    UnmetDemand,
+)
 from app.features.inventory.schemas import (
     StockRead,
     TransactionCreate,
     TransactionRead,
+    UnmetDemandCreate,
+    UnmetDemandRead,
 )
 from app.features.inventory.service import (
     apply_delta,
     assert_quantity_sign,
     get_or_create_stock_row,
     resolve_location,
+    resolve_machine,
+    resolve_product,
 )
 from app.features.users.models import User, UserRole
 
@@ -154,6 +163,74 @@ def create_transaction(
     db.commit()
     db.refresh(transaction)
     return transaction
+
+
+@router.post("/unmet-demand", response_model=UnmetDemandRead, status_code=201)
+def record_unmet_demand(
+    payload: UnmetDemandCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UnmetDemand:
+    """Record demand that arrived with nothing to serve it.
+
+    This is the row that stops the sales history being a lie by omission.
+    Sales alone are censored — a customer who found an empty slot leaves
+    no trace — so a forecast fitted on them under-predicts precisely the
+    machines that keep running dry.
+
+    Open to any role, and to machines: noticing a selection that could
+    not be dispensed is the same kind of observation as recording a sale.
+    """
+    if payload.storage_position_id is not None:
+        resolve_location(
+            db,
+            user.tenant_id,
+            machine_id=payload.machine_id,
+            position_id=payload.storage_position_id,
+            product_id=payload.product_id,
+            batch_id=None,
+        )
+    else:
+        # The position is optional — a machine may know only that it
+        # could not serve a product, not which slot was empty.
+        resolve_machine(db, user.tenant_id, payload.machine_id)
+        resolve_product(db, user.tenant_id, payload.product_id)
+
+    event = UnmetDemand(
+        tenant_id=user.tenant_id,
+        machine_id=payload.machine_id,
+        storage_position_id=payload.storage_position_id,
+        product_id=payload.product_id,
+        units=payload.units,
+        occurred_at=payload.occurred_at
+        or datetime.datetime.now(datetime.timezone.utc),
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+    return event
+
+
+@router.get("/unmet-demand", response_model=list[UnmetDemandRead])
+def list_unmet_demand(
+    machine_id: uuid.UUID | None = None,
+    product_id: uuid.UUID | None = None,
+    since: datetime.datetime | None = None,
+    until: datetime.datetime | None = None,
+    limit: int = Query(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[UnmetDemand]:
+    query = db.query(UnmetDemand).filter(UnmetDemand.tenant_id == user.tenant_id)
+    if machine_id is not None:
+        query = query.filter(UnmetDemand.machine_id == machine_id)
+    if product_id is not None:
+        query = query.filter(UnmetDemand.product_id == product_id)
+    if since is not None:
+        query = query.filter(UnmetDemand.occurred_at >= since)
+    if until is not None:
+        query = query.filter(UnmetDemand.occurred_at < until)
+    return query.order_by(UnmetDemand.occurred_at.desc()).limit(limit).all()
 
 
 @router.get("/transactions", response_model=list[TransactionRead])

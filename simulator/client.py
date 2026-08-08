@@ -203,6 +203,7 @@ class SmartStockClient:
         to_position_id: str,
         product_id: str,
         quantity: int,
+        occurred_at: datetime.datetime | None = None,
     ) -> httpx.Response:
         return self._request(
             "POST",
@@ -212,8 +213,37 @@ class SmartStockClient:
                 "to_position_id": to_position_id,
                 "product_id": product_id,
                 "quantity": quantity,
+                "occurred_at": iso(occurred_at) if occurred_at else None,
             },
             allowed=(400, 409),
+        )
+
+    def post_unmet_demand(
+        self,
+        *,
+        machine_id: str,
+        product_id: str,
+        units: int,
+        storage_position_id: str | None = None,
+        occurred_at: datetime.datetime | None = None,
+    ) -> httpx.Response:
+        """Report demand that arrived with nothing to serve it.
+
+        Without this the simulator's own history repeats the bias it
+        exists to expose: a machine that ran dry looks like a machine
+        nobody wanted anything from.
+        """
+        return self._request(
+            "POST",
+            "/unmet-demand",
+            json={
+                "machine_id": machine_id,
+                "product_id": product_id,
+                "units": units,
+                "storage_position_id": storage_position_id,
+                "occurred_at": iso(occurred_at) if occurred_at else None,
+            },
+            allowed=(400, 404),
         )
 
     def post_sensor_readings(self, readings: list[dict[str, Any]]) -> int:

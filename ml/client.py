@@ -146,6 +146,34 @@ class ForecastingClient:
             cursor = slice_end
         return rows
 
+    def unmet_demand(
+        self, since: datetime.datetime, until: datetime.datetime
+    ) -> list[dict]:
+        """Demand that arrived and could not be served, in the window.
+
+        Windowed like the ledger, and for the same reason — a silently
+        truncated page would leave holes in the very correction this
+        exists to apply.
+        """
+        rows: list[dict] = []
+        cursor = since
+        while cursor < until:
+            slice_end = min(cursor + datetime.timedelta(days=1), until)
+            page = self._get(
+                "/unmet-demand",
+                since=cursor.isoformat(),
+                until=slice_end.isoformat(),
+                limit=LEDGER_LIMIT,
+            )
+            if len(page) >= LEDGER_LIMIT:
+                raise RuntimeError(
+                    f"an unmet-demand window hit the {LEDGER_LIMIT}-row cap; "
+                    "history would have holes. Use a shorter window."
+                )
+            rows.extend(page)
+            cursor = slice_end
+        return rows
+
     def open_alerts(self, alert_type: str | None = None) -> list[dict]:
         return self._get("/alerts", status="open", alert_type=alert_type)
 

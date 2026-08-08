@@ -66,6 +66,33 @@ class StockRead(BaseModel):
     updated_at: datetime.datetime
 
 
+class UnmetDemandCreate(BaseModel):
+    """Demand that arrived with nothing to serve it.
+
+    Reported by whatever noticed — a vending machine that registered a
+    selection it could not dispense, or an operator turning someone away.
+    """
+
+    machine_id: uuid.UUID
+    product_id: uuid.UUID
+    units: int = Field(gt=0)
+    storage_position_id: uuid.UUID | None = None
+    occurred_at: datetime.datetime | None = None
+
+
+class UnmetDemandRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    machine_id: uuid.UUID
+    storage_position_id: uuid.UUID | None
+    product_id: uuid.UUID
+    units: int
+    occurred_at: datetime.datetime
+    created_at: datetime.datetime
+
+
 class StockMovementCreate(BaseModel):
     """Move a product from one storage position to another.
 
@@ -78,6 +105,7 @@ class StockMovementCreate(BaseModel):
     to_position_id: uuid.UUID
     product_id: uuid.UUID
     quantity: int = Field(gt=0, description="Always positive; direction is the two ids.")
+    occurred_at: datetime.datetime | None = None
 
 
 class StockCheckCreate(BaseModel):
@@ -121,4 +149,5 @@ class StockMovementRead(BaseModel):
     product_id: uuid.UUID
     quantity: int
     moved_by: uuid.UUID | None
+    occurred_at: datetime.datetime
     created_at: datetime.datetime

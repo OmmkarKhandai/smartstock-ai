@@ -76,6 +76,39 @@ def test_quantity_must_be_positive(client, depot):
     assert move(client, depot, -3).status_code == 422
 
 
+def test_a_movement_can_carry_the_time_it_happened(client, depot):
+    """Same event-time split transactions and sensor readings have."""
+    import datetime
+
+    depot["transact"]("restock", 5, depot["backroom"])
+    yesterday = (
+        datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
+    ).isoformat()
+
+    body = client.post(
+        "/stock-movements",
+        json={
+            "from_position_id": depot["backroom"],
+            "to_position_id": depot["shelf"],
+            "product_id": depot["product_id"],
+            "quantity": 2,
+            "occurred_at": yesterday,
+        },
+        headers=depot["headers"],
+    ).json()
+
+    assert body["occurred_at"].startswith(yesterday[:16])
+    assert body["occurred_at"] != body["created_at"]
+
+
+def test_a_movement_defaults_to_happening_now(client, depot):
+    depot["transact"]("restock", 5, depot["backroom"])
+
+    body = move(client, depot, 2).json()
+
+    assert body["occurred_at"][:13] == body["created_at"][:13]
+
+
 def test_the_mover_is_recorded(client, depot):
     depot["transact"]("restock", 5, depot["backroom"])
 

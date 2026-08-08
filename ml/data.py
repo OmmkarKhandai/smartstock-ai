@@ -16,6 +16,12 @@ inventory engine), so demand is the negated sum of sale rows. Restocks
 and adjustments are excluded: they are stock arriving or being
 corrected, not customers buying.
 
+**Demand is sales plus what could not be served.** Sales alone are
+censored — a customer who found an empty slot leaves no transaction —
+so a model fitted on them under-forecasts exactly the machines that keep
+running dry. The `unmet_demand` rows are added back into their hour,
+which is what makes this a demand series rather than a sales series.
+
 Bucketing is on `occurred_at`, never `created_at`. A machine that was
 offline reports its sales late, and `created_at` would file all of them
 at the sync — which is exactly what happened before that column existed:
@@ -107,29 +113,47 @@ def build_demand_series(
     bucket: datetime.timedelta = BUCKET,
     start: datetime.datetime | None = None,
     end: datetime.datetime | None = None,
+    unmet: Iterable[dict] | None = None,
 ) -> dict[SeriesKey, DemandSeries]:
     """Bin sale rows into one regular series per machine-and-product.
 
     `start` and `end` pin the grid. Without them the grid spans the data,
     which means two runs over different windows produce series that do
     not line up.
+
+    `unmet` is what makes the series *demand* rather than *sales*. Pass
+    the rows from GET /unmet-demand and the units that could not be
+    served are added back into their hour, so a machine that ran dry
+    stops looking like a machine nobody wanted anything from. Leave it
+    out and the series is censored — which is what it was before the
+    unmet_demand table existed.
     """
     sales = [t for t in transactions if t["type"] == "sale"]
-    if not sales:
+    unmet_rows = list(unmet or [])
+    if not sales and not unmet_rows:
         return {}
 
-    moments = [parse_moment(t["occurred_at"]) for t in sales]
+    # (row, moment, units) for both kinds of observation. A sale is
+    # stored as a negative delta, so its magnitude is the units sold;
+    # unmet demand is already a positive count of units not served.
+    observations = [
+        (row, parse_moment(row["occurred_at"]), abs(float(row["quantity"])))
+        for row in sales
+    ] + [
+        (row, parse_moment(row["occurred_at"]), float(row["units"]))
+        for row in unmet_rows
+    ]
+
+    moments = [moment for _row, moment, _units in observations]
     grid_start = floor_to_bucket(start or min(moments), bucket)
     grid_end = floor_to_bucket(end or max(moments), bucket) + bucket
     bucket_count = max(1, int((grid_end - grid_start) / bucket))
 
     series: dict[SeriesKey, DemandSeries] = {}
-    for transaction, moment in zip(sales, moments):
+    for row, moment, units in observations:
         if not (grid_start <= moment < grid_end):
             continue
-        key = SeriesKey(
-            machine_id=transaction["machine_id"], product_id=transaction["product_id"]
-        )
+        key = SeriesKey(machine_id=row["machine_id"], product_id=row["product_id"])
         if key not in series:
             # Pre-filled with zeros: an hour with no sales is a zero, not
             # a hole. See the module docstring.
@@ -140,8 +164,7 @@ def build_demand_series(
                 quantities=[0.0] * bucket_count,
             )
         index = int((moment - grid_start) / bucket)
-        # Sales are stored as negative deltas; demand is the magnitude.
-        series[key].quantities[index] += abs(float(transaction["quantity"]))
+        series[key].quantities[index] += units
 
     return series
 

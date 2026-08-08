@@ -116,14 +116,19 @@ def _load_series(client: ForecastingClient, history_days: int):
         raise SystemExit(
             "No sales in the ledger for that window. Run the simulator first."
         )
-    return build_demand_series(sales, start=since, end=until), len(sales)
+    # Sales alone are censored by stockouts; adding back what could not
+    # be served is what makes this demand rather than sales.
+    unmet = client.unmet_demand(since, until)
+    series = build_demand_series(sales, start=since, end=until, unmet=unmet)
+    return series, len(sales), sum(int(row["units"]) for row in unmet)
 
 
 def run_backtest(args: argparse.Namespace) -> int:
     with _connect(args) as client:
-        series, sale_rows = _load_series(client, args.history_days)
+        series, sale_rows, unmet_units = _load_series(client, args.history_days)
 
     print(f"sale rows          {sale_rows}")
+    print(f"unmet units added  {unmet_units}")
     try:
         report = backtest(
             series, test_buckets=args.test_hours, forecasters=default_forecasters()
@@ -133,18 +138,20 @@ def run_backtest(args: argparse.Namespace) -> int:
         return 1
 
     print(report.render())
-    print()
-    print(
-        "Note: the ledger records sales, not demand — a customer who found "
-        "an empty machine leaves no row. Series with a high zero-hour share "
-        "are partly measuring stockouts."
-    )
+    if unmet_units == 0:
+        print()
+        print(
+            "Note: no unmet-demand rows in this window. Either nothing ran "
+            "out, or whatever produced this history predates POST "
+            "/unmet-demand — in which case the series is still censored by "
+            "stockouts and these numbers flatter the models."
+        )
     return 0
 
 
 def run_alerts(args: argparse.Namespace) -> int:
     with _connect(args) as client:
-        series, _ = _load_series(client, args.history_days)
+        series, _sale_rows, _unmet = _load_series(client, args.history_days)
         machines = {m["id"]: m for m in client.machines()}
         products = {p["id"]: p for p in client.products()}
 

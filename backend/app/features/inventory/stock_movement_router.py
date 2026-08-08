@@ -17,6 +17,7 @@ expiry tracking survives the trip even though the movement row itself
 cannot describe it.
 """
 
+import datetime
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -97,6 +98,8 @@ def create_stock_movement(
         product_id=payload.product_id,
         quantity=payload.quantity,
         moved_by=user.id,
+        occurred_at=payload.occurred_at
+        or datetime.datetime.now(datetime.timezone.utc),
     )
     db.add(movement)
     db.commit()
@@ -154,4 +157,4 @@ def list_stock_movements(
         query = query.filter(StockMovement.from_position_id == from_position_id)
     if to_position_id is not None:
         query = query.filter(StockMovement.to_position_id == to_position_id)
-    return query.order_by(StockMovement.created_at.desc()).all()
+    return query.order_by(StockMovement.occurred_at.desc()).all()

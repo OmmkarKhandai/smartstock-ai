@@ -41,6 +41,7 @@ class FakeClient:
         self.movements: list[tuple[str, str, int]] = []
         self.reading_batches: list[int] = []
         self.occurred_at_seen: list[object] = []
+        self.unmet: list[tuple] = []
 
     # --- reads ---
 
@@ -86,7 +87,15 @@ class FakeClient:
         self.transactions.append((transaction_type, quantity, batch_id))
         return FakeResponse(True)
 
-    def post_movement(self, *, from_position_id, to_position_id, product_id, quantity):
+    def post_unmet_demand(
+        self, *, machine_id, product_id, units, storage_position_id=None, occurred_at=None
+    ):
+        self.unmet.append((machine_id, product_id, units, occurred_at))
+        return FakeResponse(True)
+
+    def post_movement(
+        self, *, from_position_id, to_position_id, product_id, quantity, occurred_at=None
+    ):
         sources = [
             key
             for key in self.stock
@@ -261,6 +270,37 @@ def test_demand_beyond_stock_is_counted_as_lost():
     assert stats.sold == 0
     assert stats.lost_to_stockout == stats.demanded
     assert stats.service_level == 0.0
+
+
+def test_lost_demand_is_reported_not_just_counted():
+    """The transaction log cannot show a stockout — this row is the only
+    record that anyone wanted anything, so it has to reach the API."""
+    fake, world = make_world(machine_stock=0, warehouse=False)
+    config = SimulationConfig(ticks=40)
+
+    stats = run_simulation(fake, world, config)
+
+    assert stats.lost_to_stockout > 0
+    assert sum(units for _m, _p, units, _t in fake.unmet) == stats.lost_to_stockout
+
+
+def test_lost_demand_carries_the_simulated_moment():
+    fake, world = make_world(machine_stock=0, warehouse=False)
+
+    run_simulation(fake, world, SimulationConfig(ticks=40, tick_minutes=60))
+
+    stamps = [t for _m, _p, _u, t in fake.unmet if t is not None]
+    assert stamps
+    assert max(stamps) - min(stamps) > datetime.timedelta(hours=5)
+
+
+def test_nothing_lost_means_nothing_reported():
+    fake, world = make_world(machine_stock=5000, warehouse_stock=50_000)
+
+    stats = run_simulation(fake, world, SimulationConfig(ticks=40))
+
+    assert stats.lost_to_stockout == 0
+    assert fake.unmet == []
 
 
 def test_nothing_is_lost_when_stock_is_plentiful():

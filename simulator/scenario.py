@@ -165,6 +165,7 @@ def _stock_the_fleet(
             to_position_id=device.position_id or "",
             product_id=products[device.product_sku].product_id,
             quantity=config.restock_target,
+            occurred_at=config.resolved_start(),
         )
 
 

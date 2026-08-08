@@ -66,6 +66,28 @@ def resolve_position(
     return position
 
 
+def resolve_machine(db: Session, tenant_id: uuid.UUID, machine_id: uuid.UUID) -> Machine:
+    machine = (
+        db.query(Machine)
+        .filter(Machine.id == machine_id, Machine.tenant_id == tenant_id)
+        .first()
+    )
+    if machine is None:
+        raise HTTPException(status_code=404, detail="machine not found")
+    return machine
+
+
+def resolve_product(db: Session, tenant_id: uuid.UUID, product_id: uuid.UUID) -> Product:
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id, Product.tenant_id == tenant_id)
+        .first()
+    )
+    if product is None:
+        raise HTTPException(status_code=404, detail="product not found")
+    return product
+
+
 def resolve_location(
     db: Session,
     tenant_id: uuid.UUID,
@@ -82,13 +104,7 @@ def resolve_location(
     on the named machine, nor that the batch is a batch *of that
     product*. Those are the mismatches this catches.
     """
-    machine = (
-        db.query(Machine)
-        .filter(Machine.id == machine_id, Machine.tenant_id == tenant_id)
-        .first()
-    )
-    if machine is None:
-        raise HTTPException(status_code=404, detail="machine not found")
+    resolve_machine(db, tenant_id, machine_id)
 
     position = resolve_position(db, tenant_id, position_id)
     if position.machine_id != machine_id:
@@ -97,13 +113,7 @@ def resolve_location(
             detail="storage position belongs to a different machine",
         )
 
-    product = (
-        db.query(Product)
-        .filter(Product.id == product_id, Product.tenant_id == tenant_id)
-        .first()
-    )
-    if product is None:
-        raise HTTPException(status_code=404, detail="product not found")
+    resolve_product(db, tenant_id, product_id)
 
     if batch_id is not None:
         batch = (

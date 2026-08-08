@@ -124,6 +124,14 @@ class Transaction(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
 class StockMovement(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
     __tablename__ = "stock_movements"
 
+    # When the goods actually moved, as against created_at, which is when
+    # the row was written. M6 gave this to transactions and deliberately
+    # skipped movements; the inconsistency was not worth keeping once a
+    # simulated restocking run needed to sit in the right hour.
+    occurred_at: Mapped[datetime.datetime] = mapped_column(
+        nullable=False, server_default=func.now(), index=True
+    )
+
     from_position_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("storage_positions.id"),
@@ -142,4 +150,42 @@ class StockMovement(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     moved_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True
+    )
+
+
+class UnmetDemand(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
+    """Demand that arrived and could not be served.
+
+    The reason this table exists: `transactions` records *sales*, and a
+    customer who found an empty slot leaves no row. So the sales history
+    is censored — it is the minimum of true demand and what stock
+    allowed — and a model fitted on it under-forecasts exactly the
+    machines that run dry most, which are the ones most in need of a good
+    forecast.
+
+    Recording the miss makes the history honest. It is a separate table
+    rather than a transaction type on purpose: a lost sale moves no
+    stock, and putting it in the ledger would break the invariant that a
+    position's stock level is the sum of its transactions.
+
+    Insert-only, like every other observation.
+    """
+
+    __tablename__ = "unmet_demand"
+    __table_args__ = (
+        CheckConstraint("units > 0", name="ck_unmet_demand_units_positive"),
+    )
+
+    machine_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("machines.id"), nullable=False, index=True
+    )
+    storage_position_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("storage_positions.id"), nullable=True, index=True
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("products.id"), nullable=False, index=True
+    )
+    units: Mapped[int] = mapped_column(Integer, nullable=False)
+    occurred_at: Mapped[datetime.datetime] = mapped_column(
+        nullable=False, server_default=func.now(), index=True
     )

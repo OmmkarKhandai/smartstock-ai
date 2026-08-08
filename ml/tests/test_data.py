@@ -113,6 +113,60 @@ def test_rows_outside_the_window_are_ignored():
     assert series[SeriesKey("m1", "p1")].total == 3.0
 
 
+def unmet(hours: float, units: int, machine="m1", product="p1"):
+    """An unmet-demand row as GET /unmet-demand returns it."""
+    return {
+        "machine_id": machine,
+        "product_id": product,
+        "units": units,
+        "occurred_at": (BASE + datetime.timedelta(hours=hours)).isoformat(),
+    }
+
+
+def test_unmet_demand_is_added_back_into_its_hour():
+    """Sales alone are censored; demand is sales plus what was not served."""
+    series = build_demand_series(
+        [sale(0, 3)], start=BASE, end=BASE + 1 * HOUR, unmet=[unmet(0, 5)]
+    )
+
+    assert series[SeriesKey("m1", "p1")].quantities == [8.0, 0.0]
+
+
+def test_an_hour_with_only_unmet_demand_is_not_zero():
+    """A machine that ran dry all afternoon wanted plenty, and sold none."""
+    series = build_demand_series(
+        [sale(0, 1)], start=BASE, end=BASE + 2 * HOUR, unmet=[unmet(2, 6)]
+    )
+
+    assert series[SeriesKey("m1", "p1")].quantities == [1.0, 0.0, 6.0]
+
+
+def test_without_unmet_rows_the_series_is_just_sales():
+    """The old, censored behaviour — still what you get if you don't pass it."""
+    series = build_demand_series([sale(0, 3)], start=BASE, end=BASE)
+
+    assert series[SeriesKey("m1", "p1")].quantities == [3.0]
+
+
+def test_unmet_demand_for_a_machine_with_no_sales_still_makes_a_series():
+    series = build_demand_series(
+        [sale(0, 1, machine="m1")],
+        start=BASE,
+        end=BASE,
+        unmet=[unmet(0, 4, machine="m2")],
+    )
+
+    assert series[SeriesKey("m2", "p1")].quantities == [4.0]
+
+
+def test_unmet_rows_outside_the_window_are_ignored():
+    series = build_demand_series(
+        [sale(0, 1)], start=BASE, end=BASE, unmet=[unmet(50, 99)]
+    )
+
+    assert series[SeriesKey("m1", "p1")].total == 1.0
+
+
 def test_no_sales_gives_no_series():
     assert build_demand_series([]) == {}
     assert build_demand_series([sale(0, 5, type_="restock")]) == {}
