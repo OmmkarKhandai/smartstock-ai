@@ -14,6 +14,9 @@ from sqlalchemy.orm import sessionmaker
 from app.core.database import engine, get_db
 from app.main import app
 
+# Re-exported so the `depot` fixture is visible to every test module.
+from tests.conftest_inventory import depot  # noqa: F401
+
 
 @pytest.fixture()
 def db_session():

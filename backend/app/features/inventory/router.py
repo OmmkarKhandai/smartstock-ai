@@ -1,0 +1,152 @@
+"""Stock levels and the transaction ledger.
+
+Two endpoints matter here:
+
+- `GET /stock` reads current levels.
+- `POST /transactions` is the only way a level changes. It writes an
+  immutable ledger row and moves the running total in the same database
+  transaction, so the two can never disagree.
+
+There is no PATCH or DELETE on a transaction. The architecture rules
+make `transactions` insert-only: a mistake is corrected by recording an
+adjustment, never by editing history. That is what makes the ledger
+worth trusting.
+
+A transaction names one exact stock row — machine, position, product and
+batch (or no batch). It does not pick batches for you, because
+`transactions.batch_id` exists precisely so the record says which batch
+moved. Movements are the opposite case: `stock_movements` has no
+batch_id, so the engine chooses there. See stock_movement_router.
+"""
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.features.auth.dependencies import get_current_user
+from app.features.inventory.models import Stock, Transaction, TransactionType
+from app.features.inventory.schemas import (
+    StockRead,
+    TransactionCreate,
+    TransactionRead,
+)
+from app.features.inventory.service import (
+    apply_delta,
+    assert_quantity_sign,
+    get_or_create_stock_row,
+    resolve_location,
+)
+from app.features.users.models import User, UserRole
+
+router = APIRouter(tags=["inventory"])
+
+
+@router.get("/stock", response_model=list[StockRead])
+def list_stock(
+    machine_id: uuid.UUID | None = None,
+    storage_position_id: uuid.UUID | None = None,
+    product_id: uuid.UUID | None = None,
+    include_empty: bool = Query(
+        default=False,
+        description="Include rows sitting at zero. Off by default: a "
+        "position that has been emptied keeps its row forever.",
+    ),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[Stock]:
+    query = db.query(Stock).filter(Stock.tenant_id == user.tenant_id)
+    if machine_id is not None:
+        query = query.filter(Stock.machine_id == machine_id)
+    if storage_position_id is not None:
+        query = query.filter(Stock.storage_position_id == storage_position_id)
+    if product_id is not None:
+        query = query.filter(Stock.product_id == product_id)
+    if not include_empty:
+        query = query.filter(Stock.quantity > 0)
+    return query.order_by(Stock.created_at).all()
+
+
+@router.post("/transactions", response_model=TransactionRead, status_code=201)
+def create_transaction(
+    payload: TransactionCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Transaction:
+    """Record a stock change and apply it to the running level.
+
+    Open to STAFF for sales and restocks: recording what physically
+    happened at a machine is exactly their job. Adjustments are the
+    exception — see the role check below.
+    """
+    assert_quantity_sign(payload.type, payload.quantity)
+
+    # An adjustment rewrites a count to whatever the operator says, so
+    # it can paper over shrinkage. Sales and restocks describe events;
+    # adjustments overrule them, and that needs a manager.
+    if payload.type is TransactionType.ADJUSTMENT and user.role not in (
+        UserRole.ADMIN,
+        UserRole.MANAGER,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="only an admin or manager may record an adjustment",
+        )
+
+    resolve_location(
+        db,
+        user.tenant_id,
+        machine_id=payload.machine_id,
+        position_id=payload.storage_position_id,
+        product_id=payload.product_id,
+        batch_id=payload.batch_id,
+    )
+
+    stock = get_or_create_stock_row(
+        db,
+        user.tenant_id,
+        machine_id=payload.machine_id,
+        position_id=payload.storage_position_id,
+        product_id=payload.product_id,
+        batch_id=payload.batch_id,
+    )
+    apply_delta(stock, payload.quantity)
+
+    transaction = Transaction(
+        tenant_id=user.tenant_id,
+        machine_id=payload.machine_id,
+        storage_position_id=payload.storage_position_id,
+        product_id=payload.product_id,
+        batch_id=payload.batch_id,
+        type=payload.type,
+        quantity=payload.quantity,
+    )
+    db.add(transaction)
+    # One commit for the ledger row and the level together — a crash
+    # between them would leave stock disagreeing with its own history.
+    db.commit()
+    db.refresh(transaction)
+    return transaction
+
+
+@router.get("/transactions", response_model=list[TransactionRead])
+def list_transactions(
+    machine_id: uuid.UUID | None = None,
+    storage_position_id: uuid.UUID | None = None,
+    product_id: uuid.UUID | None = None,
+    type: TransactionType | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[Transaction]:
+    """The ledger, newest first."""
+    query = db.query(Transaction).filter(Transaction.tenant_id == user.tenant_id)
+    if machine_id is not None:
+        query = query.filter(Transaction.machine_id == machine_id)
+    if storage_position_id is not None:
+        query = query.filter(Transaction.storage_position_id == storage_position_id)
+    if product_id is not None:
+        query = query.filter(Transaction.product_id == product_id)
+    if type is not None:
+        query = query.filter(Transaction.type == type)
+    return query.order_by(Transaction.created_at.desc()).all()

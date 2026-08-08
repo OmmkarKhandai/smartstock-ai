@@ -1,0 +1,269 @@
+"""Tests for the transaction ledger and the stock levels it drives."""
+
+
+def test_restock_raises_the_stock_level(client, depot):
+    response = depot["transact"]("restock", 20, depot["shelf"])
+
+    assert response.status_code == 201
+    assert response.json()["quantity"] == 20
+    assert depot["stock_at"](depot["shelf"]) == 20
+
+
+def test_sale_lowers_the_stock_level(client, depot):
+    depot["transact"]("restock", 20, depot["shelf"])
+
+    depot["transact"]("sale", -3, depot["shelf"])
+
+    assert depot["stock_at"](depot["shelf"]) == 17
+
+
+def test_stock_level_equals_the_sum_of_its_transactions(client, depot):
+    """The invariant the whole design rests on."""
+    for type_, quantity in [
+        ("restock", 20),
+        ("sale", -3),
+        ("restock", 5),
+        ("sale", -2),
+        ("adjustment", -1),
+    ]:
+        depot["transact"](type_, quantity, depot["shelf"])
+
+    ledger = client.get(
+        "/transactions",
+        params={"storage_position_id": depot["shelf"]},
+        headers=depot["headers"],
+    ).json()
+
+    assert sum(t["quantity"] for t in ledger) == depot["stock_at"](depot["shelf"]) == 19
+
+
+def test_selling_more_than_is_there_is_refused(client, depot):
+    depot["transact"]("restock", 5, depot["shelf"])
+
+    response = depot["transact"]("sale", -6, depot["shelf"])
+
+    assert response.status_code == 409
+    assert "insufficient stock" in response.json()["detail"]
+    # And the level is untouched — the whole request rolled back.
+    assert depot["stock_at"](depot["shelf"]) == 5
+
+
+def test_a_refused_sale_writes_no_ledger_row(client, depot):
+    depot["transact"]("restock", 5, depot["shelf"])
+    depot["transact"]("sale", -6, depot["shelf"])
+
+    ledger = client.get(
+        "/transactions",
+        params={"storage_position_id": depot["shelf"]},
+        headers=depot["headers"],
+    ).json()
+
+    assert [t["type"] for t in ledger] == ["restock"]
+
+
+def test_a_restock_must_be_positive(client, depot):
+    response = depot["transact"]("restock", -5, depot["shelf"])
+
+    assert response.status_code == 400
+    assert "positive" in response.json()["detail"]
+
+
+def test_a_sale_must_be_negative(client, depot):
+    """The easiest way to corrupt the ledger, refused outright."""
+    depot["transact"]("restock", 20, depot["shelf"])
+
+    response = depot["transact"]("sale", 3, depot["shelf"])
+
+    assert response.status_code == 400
+    assert "negative" in response.json()["detail"]
+    assert depot["stock_at"](depot["shelf"]) == 20
+
+
+def test_an_adjustment_may_go_either_way(client, depot):
+    depot["transact"]("restock", 10, depot["shelf"])
+
+    assert depot["transact"]("adjustment", -2, depot["shelf"]).status_code == 201
+    assert depot["transact"]("adjustment", 3, depot["shelf"]).status_code == 201
+    assert depot["stock_at"](depot["shelf"]) == 11
+
+
+def test_an_adjustment_of_zero_is_refused(client, depot):
+    response = depot["transact"]("adjustment", 0, depot["shelf"])
+
+    assert response.status_code == 400
+
+
+def test_batches_are_tracked_separately_at_one_position(client, depot):
+    early = depot["add_batch"](depot["product_id"], "EARLY", "2026-09-01")
+    late = depot["add_batch"](depot["product_id"], "LATE", "2028-01-01")
+
+    depot["transact"]("restock", 6, depot["shelf"], batch=early)
+    depot["transact"]("restock", 4, depot["shelf"], batch=late)
+
+    rows = client.get(
+        "/stock",
+        params={"storage_position_id": depot["shelf"]},
+        headers=depot["headers"],
+    ).json()
+
+    assert len(rows) == 2
+    assert sorted(r["quantity"] for r in rows) == [4, 6]
+
+
+def test_selling_from_one_batch_leaves_the_other_alone(client, depot):
+    early = depot["add_batch"](depot["product_id"], "EARLY", "2026-09-01")
+    late = depot["add_batch"](depot["product_id"], "LATE", "2028-01-01")
+    depot["transact"]("restock", 6, depot["shelf"], batch=early)
+    depot["transact"]("restock", 4, depot["shelf"], batch=late)
+
+    depot["transact"]("sale", -5, depot["shelf"], batch=early)
+
+    rows = {
+        r["batch_id"]: r["quantity"]
+        for r in client.get(
+            "/stock",
+            params={"storage_position_id": depot["shelf"]},
+            headers=depot["headers"],
+        ).json()
+    }
+    assert rows[early] == 1
+    assert rows[late] == 4
+
+
+def test_restocking_twice_updates_one_row_rather_than_adding_another(client, depot):
+    depot["transact"]("restock", 5, depot["shelf"])
+    depot["transact"]("restock", 7, depot["shelf"])
+
+    rows = client.get(
+        "/stock",
+        params={"storage_position_id": depot["shelf"]},
+        headers=depot["headers"],
+    ).json()
+
+    assert len(rows) == 1
+    assert rows[0]["quantity"] == 12
+
+
+def test_emptied_rows_are_hidden_unless_asked_for(client, depot):
+    depot["transact"]("restock", 5, depot["shelf"])
+    depot["transact"]("sale", -5, depot["shelf"])
+
+    default = client.get(
+        "/stock",
+        params={"storage_position_id": depot["shelf"]},
+        headers=depot["headers"],
+    ).json()
+    with_empty = client.get(
+        "/stock",
+        params={"storage_position_id": depot["shelf"], "include_empty": True},
+        headers=depot["headers"],
+    ).json()
+
+    assert default == []
+    assert len(with_empty) == 1 and with_empty[0]["quantity"] == 0
+
+
+def test_position_on_a_different_machine_is_rejected(client, depot):
+    other_machine = client.post(
+        "/machines",
+        json={"site_id": depot["site_id"], "type": "vending_machine", "name": "VM-1"},
+        headers=depot["headers"],
+    ).json()["id"]
+
+    response = depot["transact"]("restock", 5, depot["shelf"], machine=other_machine)
+
+    assert response.status_code == 400
+    assert "different machine" in response.json()["detail"]
+
+
+def test_batch_of_a_different_product_is_rejected(client, depot):
+    other_product = depot["add_product"]("WATER-500")
+    other_batch = depot["add_batch"](other_product, "W-LOT", None)
+
+    response = depot["transact"]("restock", 5, depot["shelf"], batch=other_batch)
+
+    assert response.status_code == 400
+    assert "different product" in response.json()["detail"]
+
+
+def test_another_tenants_product_is_rejected(client, make_tenant, depot):
+    other = make_tenant("Beta Vending")
+    foreign_product = client.post(
+        "/products", json={"sku": "THEIRS", "name": "Theirs"}, headers=other["headers"]
+    ).json()["id"]
+
+    response = depot["transact"]("restock", 5, depot["shelf"], product=foreign_product)
+
+    assert response.status_code == 404
+
+
+def test_stock_of_another_tenant_is_invisible(client, make_tenant, depot):
+    other = make_tenant("Beta Vending")
+    depot["transact"]("restock", 5, depot["shelf"])
+
+    assert client.get("/stock", headers=other["headers"]).json() == []
+    assert client.get("/transactions", headers=other["headers"]).json() == []
+
+
+def test_staff_may_record_sales_and_restocks(client, depot):
+    """Recording what happened at a machine is exactly a staff member's job."""
+    staff = depot["add_user"]("staff")
+
+    assert depot["transact"]("restock", 10, depot["shelf"], who=staff["headers"]).status_code == 201
+    assert depot["transact"]("sale", -2, depot["shelf"], who=staff["headers"]).status_code == 201
+
+
+def test_staff_may_not_record_adjustments(client, depot):
+    """An adjustment overrules the events and can hide shrinkage."""
+    staff = depot["add_user"]("staff")
+    depot["transact"]("restock", 10, depot["shelf"])
+
+    response = depot["transact"]("adjustment", -4, depot["shelf"], who=staff["headers"])
+
+    assert response.status_code == 403
+    assert depot["stock_at"](depot["shelf"]) == 10
+
+
+def test_manager_may_record_adjustments(client, depot):
+    manager = depot["add_user"]("manager")
+    depot["transact"]("restock", 10, depot["shelf"])
+
+    response = depot["transact"]("adjustment", -4, depot["shelf"], who=manager["headers"])
+
+    assert response.status_code == 201
+
+
+def test_transactions_require_a_token(client, depot):
+    assert client.get("/transactions").status_code == 401
+    assert client.get("/stock").status_code == 401
+    assert client.post("/transactions", json={}).status_code == 401
+
+
+def test_the_ledger_cannot_be_edited_or_deleted(client, depot):
+    """transactions is insert-only: corrections are new rows, never edits.
+
+    404 rather than 405 because nothing is registered at
+    /transactions/{id} at all — the path does not exist, as opposed to
+    existing and refusing the method.
+    """
+    created = depot["transact"]("restock", 5, depot["shelf"]).json()
+
+    assert client.patch(
+        f"/transactions/{created['id']}",
+        json={"quantity": 500},
+        headers=depot["headers"],
+    ).status_code == 404
+    assert client.delete(
+        f"/transactions/{created['id']}", headers=depot["headers"]
+    ).status_code == 404
+
+
+def test_filter_the_ledger_by_type(client, depot):
+    depot["transact"]("restock", 10, depot["shelf"])
+    depot["transact"]("sale", -1, depot["shelf"])
+
+    sales = client.get(
+        "/transactions", params={"type": "sale"}, headers=depot["headers"]
+    ).json()
+
+    assert [t["type"] for t in sales] == ["sale"]
