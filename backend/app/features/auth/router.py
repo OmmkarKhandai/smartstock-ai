@@ -1,10 +1,11 @@
 """Signup, login, and "who am I" endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import create_access_token, hash_password, verify_password
+from app.features.auth.cookies import clear_session_cookies, set_session_cookies
 from app.features.auth.dependencies import get_current_user
 from app.features.auth.schemas import (
     LoginRequest,
@@ -20,7 +21,9 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/signup", response_model=SignupResponse, status_code=201)
-def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> SignupResponse:
+def signup(
+    payload: SignupRequest, response: Response, db: Session = Depends(get_db)
+) -> SignupResponse:
     """Create a new tenant and its first admin user.
 
     This is the only way an account comes into existence without an
@@ -46,11 +49,17 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> SignupRespo
     db.refresh(user)
 
     token = create_access_token(user.id, user.tenant_id, user.role.value)
+    # Both, always. A browser uses the cookie and ignores the body; a
+    # machine client reads the body and has no cookie jar. Choosing per
+    # client would mean the server guessing what kind of caller it has.
+    set_session_cookies(response, token)
     return SignupResponse(user=UserRead.model_validate(user), access_token=token)
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
+def login(
+    payload: LoginRequest, response: Response, db: Session = Depends(get_db)
+) -> TokenResponse:
     """Exchange an email and password for an access token."""
     query = db.query(User).filter(User.email == payload.email)
     if payload.tenant_id is not None:
@@ -80,12 +89,29 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
     if not user.is_active:
         raise invalid
 
-    return TokenResponse(
-        access_token=create_access_token(user.id, user.tenant_id, user.role.value)
-    )
+    token = create_access_token(user.id, user.tenant_id, user.role.value)
+    set_session_cookies(response, token)
+    return TokenResponse(access_token=token)
+
+
+@router.post("/logout", status_code=204)
+def logout(response: Response) -> None:
+    """Clear the browser's session cookies.
+
+    **This does not revoke the token.** Nothing records issued tokens, so
+    one already copied elsewhere keeps working until it expires — at most
+    `ACCESS_TOKEN_EXPIRE_MINUTES`. Revocation needs a server-side record
+    of sessions, which is a schema change and is not pretended at here.
+
+    What this *does* cover is the ordinary case: the browser forgets the
+    cookie, so the next request is unauthenticated. Deactivating a user
+    remains the immediate lever, because get_current_user re-reads them
+    on every request.
+    """
+    clear_session_cookies(response)
 
 
 @router.get("/me", response_model=UserRead)
 def read_current_user(user: User = Depends(get_current_user)) -> User:
-    """Return the user the bearer token belongs to."""
+    """Return the user the caller's token or session cookie belongs to."""
     return user

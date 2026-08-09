@@ -94,8 +94,11 @@ Two things to change before any real deployment:
 
 1. **`CORS_ORIGINS` must be the real frontend domain.** It defaults to
    localhost, which is right for development and wrong everywhere else.
-2. **Serve over HTTPS.** The token is a bearer credential; over plain
-   HTTP anyone on the path can read and reuse it.
+2. **Serve over HTTPS**, and set `COOKIE_SECURE=true`. The token is a
+   bearer credential; over plain HTTP anyone on the path can read and
+   reuse it. `COOKIE_SECURE` defaults to false so that localhost
+   development works at all — a `Secure` cookie is not sent over plain
+   HTTP — which means production must set it explicitly.
 
 ## Observability
 

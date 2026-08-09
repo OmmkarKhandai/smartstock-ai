@@ -17,23 +17,28 @@ import type {
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 
-// The token lives in memory, with a copy in sessionStorage so a page
-// refresh does not log you out. sessionStorage rather than localStorage:
-// it dies with the tab, so a shared machine does not keep a live session
-// lying around. Neither is proof against XSS — the honest fix is an
-// httpOnly cookie, which needs a backend change beyond this milestone.
-const TOKEN_KEY = 'smartstock.token'
+// The app holds no token at all.
+//
+// It used to keep one in sessionStorage, where any injected script could
+// read it and carry it away. The server now sets the access token in an
+// httpOnly cookie, which JavaScript cannot read — so an XSS can act as
+// the user while the page is open, but cannot steal a credential to use
+// later or somewhere else.
+//
+// The cost of an ambient credential is CSRF: the browser attaches the
+// cookie to requests whoever caused them. The server therefore requires
+// a matching CSRF token on writes, which is why every request carries
+// `credentials: 'include'` and mutating ones echo the readable CSRF
+// cookie back in a header.
+const CSRF_COOKIE = 'smartstock_csrf'
 
-let token: string | null = sessionStorage.getItem(TOKEN_KEY)
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-export function getToken(): string | null {
-  return token
-}
-
-export function setToken(value: string | null): void {
-  token = value
-  if (value) sessionStorage.setItem(TOKEN_KEY, value)
-  else sessionStorage.removeItem(TOKEN_KEY)
+function readCookie(name: string): string {
+  const match = document.cookie.match(
+    new RegExp(`(?:^|;\\s*)${name}=([^;]*)`),
+  )
+  return match ? decodeURIComponent(match[1]) : ''
 }
 
 export class ApiError extends Error {
@@ -45,24 +50,38 @@ export class ApiError extends Error {
   }
 }
 
+// Called when the server says the session is gone, so the app can return
+// to the login screen from wherever it happens to be.
+let onUnauthenticated: (() => void) | null = null
+
+export function setUnauthenticatedHandler(handler: () => void): void {
+  onUnauthenticated = handler
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const method = (options.method ?? 'GET').toUpperCase()
+  const csrf = SAFE_METHODS.has(method) ? '' : readCookie(CSRF_COOKIE)
+
   const response = await fetch(`${BASE_URL}${path}`, {
     ...options,
+    // Without this the browser sends no cookies cross-origin, and every
+    // request would be anonymous.
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
       ...options.headers,
     },
   })
 
   if (response.status === 401) {
-    // The token expired or was revoked. Clearing it sends the app back
-    // to the login screen rather than leaving every view showing an
-    // error it cannot explain.
-    setToken(null)
+    // The session expired. Nothing to clear locally — the cookie is the
+    // server's to set — but the app still needs to go back to the login
+    // screen rather than leave every view showing an unexplained error.
+    onUnauthenticated?.()
     throw new ApiError(401, 'Your session has expired. Please sign in again.')
   }
 
@@ -92,7 +111,9 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 
 export const api = {
   async login(email: string, password: string, tenantId?: string) {
-    const body = await request<{ access_token: string }>('/auth/login', {
+    // The response body carries a token for machine clients; the browser
+    // ignores it and relies on the httpOnly cookie the server set.
+    return request<{ access_token: string }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         email,
@@ -100,13 +121,11 @@ export const api = {
         ...(tenantId ? { tenant_id: tenantId } : {}),
       }),
     })
-    setToken(body.access_token)
-    return body
   },
 
-  logout() {
-    setToken(null)
-  },
+  // Only the server can clear an httpOnly cookie, so logout is a request
+  // rather than a local variable being set to null.
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
 
   me: () => request<User>('/auth/me'),
   tenant: () => request<Tenant>('/tenants/me'),

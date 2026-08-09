@@ -46,6 +46,22 @@ class Settings(BaseSettings):
     # every SQL statement's surroundings and buries the lines that matter.
     log_level: str = "INFO"
 
+    # Browser session cookies. The access token also comes back in the
+    # response body for machine clients (simulator, ml job), which have
+    # no cookie jar and no XSS to worry about.
+    #
+    # cookie_secure MUST be true in production. False here only because
+    # a Secure cookie is not sent over plain HTTP, which is what
+    # localhost development uses — the same setting that protects the
+    # cookie in production would silently break every login in dev.
+    cookie_secure: bool = False
+    # Lax, not None: the cookie is then withheld from cross-site POSTs,
+    # which is most of CSRF handled before the token check even runs.
+    # Strict would log users out when arriving from an external link.
+    cookie_samesite: str = "lax"
+    session_cookie_name: str = "smartstock_session"
+    csrf_cookie_name: str = "smartstock_csrf"
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

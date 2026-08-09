@@ -233,7 +233,12 @@ def test_manager_may_record_adjustments(client, depot):
     assert response.status_code == 201
 
 
-def test_transactions_require_a_token(client, depot):
+def test_transactions_require_credentials(client, depot):
+    # The depot fixture signed up, so the client is holding a session
+    # cookie. Since cookie auth arrived, omitting the Authorization
+    # header no longer means "anonymous" — the cookie has to go too.
+    client.cookies.clear()
+
     assert client.get("/transactions").status_code == 401
     assert client.get("/stock").status_code == 401
     assert client.post("/transactions", json={}).status_code == 401

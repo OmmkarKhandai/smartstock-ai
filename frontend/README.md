@@ -45,11 +45,24 @@ otherwise.
   authenticates with a bearer token, so a wildcard would let any page a
   signed-in user visits call it on their behalf. Add origins via
   `CORS_ORIGINS` in the backend `.env`.
-- **The token** is held in memory with a copy in `sessionStorage`, so a
-  refresh does not sign you out but closing the tab does. Neither that
-  nor `localStorage` survives XSS — the real fix is an httpOnly cookie,
-  which needs a backend change and was left out of this milestone rather
-  than half-done.
+- **The app holds no token.** The server sets it in an `httpOnly` cookie,
+  which JavaScript cannot read, so an injected script can act as the user
+  while the page is open but cannot steal a credential to use later or
+  elsewhere. Verified in a browser: `document.cookie` shows only
+  `smartstock_csrf`, never the session cookie.
+- **Writes carry a CSRF token.** A cookie is ambient — the browser
+  attaches it to requests whoever caused them — so cookie auth adds an
+  attack bearer tokens never had. `SameSite=Lax` withholds the cookie
+  from cross-site writes, and mutating requests must also echo the
+  readable `smartstock_csrf` cookie in an `X-CSRF-Token` header. An
+  attacker's page can cause the request but cannot read the cookie to
+  forge the header.
+- **Bearer tokens still work** for the simulator and ml job, which have
+  no cookie jar and no XSS to worry about. They skip the CSRF check:
+  nothing is ambient about a header attached deliberately.
+- **`COOKIE_SECURE` must be true in production.** It defaults to false
+  because a `Secure` cookie is not sent over plain HTTP, which is what
+  localhost development uses.
 - **Login may ask for a tenant id.** Emails are unique per tenant, not
   globally, so the same address can exist twice. The backend answers 409
   in that case and the field appears then, rather than being on the form

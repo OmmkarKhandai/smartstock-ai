@@ -192,7 +192,10 @@ def test_no_metric_carries_a_tenant_label(client, depot):
 
 def test_failures_are_counted_separately_by_status(client, depot):
     client.get("/machines", headers=depot["headers"])
-    client.get("/machines")  # no token -> 401
+    # Cookies cleared as well as the header: the depot fixture signed up,
+    # and a session cookie authenticates just as well as a bearer token.
+    client.cookies.clear()
+    client.get("/machines")  # now genuinely anonymous -> 401
 
     body = client.get("/metrics").text
 

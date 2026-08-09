@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, getToken } from './api/client'
+import { api, setUnauthenticatedHandler } from './api/client'
 import type { Tenant, User } from './api/types'
 import { Button } from './components/ui'
 import { Alerts } from './pages/Alerts'
@@ -37,15 +37,11 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard')
 
   const loadSession = useCallback(async () => {
-    if (!getToken()) {
-      setUser(null)
-      setChecking(false)
-      return
-    }
     try {
-      // A stored token proves nothing on its own — it may have expired
-      // while the tab was closed. Asking the server who we are is the
-      // only way to know, and a 401 clears it inside the client.
+      // The app cannot see the session cookie — it is httpOnly — so
+      // "am I signed in?" is only answerable by asking the server. That
+      // is also the honest question: a cookie the browser still holds
+      // may carry a token that expired while the tab was closed.
       const [me, myTenant] = await Promise.all([api.me(), api.tenant()])
       setUser(me)
       setTenant(myTenant)
@@ -57,6 +53,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    // Any 401 from anywhere returns the app to the login screen.
+    setUnauthenticatedHandler(() => setUser(null))
     void loadSession()
   }, [loadSession])
 
@@ -92,7 +90,10 @@ export default function App() {
           <Button
             variant="ghost"
             onClick={() => {
-              api.logout()
+              // Fire and forget: the cookie is cleared server-side, and
+              // the user should not be held on a page they asked to
+              // leave if that request is slow.
+              void api.logout().catch(() => undefined)
               setUser(null)
             }}
           >
