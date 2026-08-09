@@ -43,6 +43,12 @@ smartstock-ai/            <- the actual git repo (this folder)
     runner.py             the tick loop
     __main__.py           python -m simulator
     tests/                own pytest.ini; needs no database
+  vision/                 camera stock verification (M8) — HOST OS only
+    camera.py             frame capture; discards unsettled frames
+    detector.py           YOLOv8 (COCO-pretrained) object counting
+    client.py             posts a source="vision" stock check
+    __main__.py           python -m vision {detect,check}
+    .venv/                its own venv — needs the camera, so not WSL
   ml/                     demand forecasting (M6) — an API client
     data.py               ledger -> hourly demand series
     features.py           calendar features (circular hour/day encoding)
@@ -452,10 +458,20 @@ cd ml && ../backend/.venv/bin/python -m pytest -q          # 62
   each one *does* something, and **receiving writes restock transactions
   through the existing engine**. There is no second path into stock.
 - `/stock-checks` records a counted-vs-expected verification and raises
-  discrepancy alerts. **On the CV**: the plan was YOLOv8, but there are
-  no cameras and no images here, and no honest way to fake a trained
-  detector. What exists is everything that does not depend on one; a real
-  detector becomes a new `source` value rather than a rewrite.
+  discrepancy alerts.
+- **The computer vision is real** — see `vision/`. YOLOv8 pretrained on
+  COCO, running on the machine's webcam, counting objects in a live
+  frame and posting the count as a `source="vision"` stock check.
+  Verified end to end: the camera counted 0 bottles at a position the
+  system believed held 30, and the API raised
+  `[critical] 30 units missing — vision count says 0, records say 30`.
+  - **What it is not**: a model trained on your products. It counts
+    COCO categories (`bottle`, `cup`, …), so a product is configured
+    with the class that stands in for it. It cannot tell a Cola 330
+    from a Water 500, because nothing has shown it one — closing that
+    needs a labelled dataset of real stock, a data-collection job.
+  - `vision/` is its own package with its own venv because it **must run
+    on the host OS**: WSL has no `/dev/video*` without USB passthrough.
 - **A check never changes stock.** A camera miscounting through a
   reflection must not silently rewrite inventory — it raises a
   discrepancy and a human decides. Alerting needs both an absolute and a
@@ -488,11 +504,12 @@ and resolving an alert moved it from open to resolved. See
   so nothing was deployed and nothing is verified against AWS.
 
 ### Test counts
-| Suite | Tests | Needs a database |
-|---|---|---|
-| `backend` | 246 | yes (real Postgres, by design) |
-| `simulator` | 50 | no |
-| `ml` | 81 | no |
+| Suite | Tests | Needs | Interpreter |
+|---|---|---|---|
+| `backend` | 304 | a real Postgres, by design | WSL |
+| `simulator` | 53 | nothing | WSL |
+| `ml` | 86 | nothing | WSL |
+| `vision` | 14 | nothing (a camera only at runtime) | **Windows** |
 
 `alembic check` reports no drift.
 

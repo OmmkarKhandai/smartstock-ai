@@ -1,0 +1,20 @@
+# Pinned dependencies for camera-based stock verification.
+#
+# Deliberately its own file and its own virtualenv. torch is hundreds of
+# megabytes and this package must run on the HOST OS, because WSL has no
+# /dev/video* without USB passthrough — so it cannot share the Linux venv
+# the backend and ml packages use.
+#
+# Nothing here reaches backend/requirements.txt. The API does not look at
+# cameras, and its image stays small.
+
+ultralytics==8.4.116
+opencv-python==5.0.0.93
+httpx==0.28.1
+
+# torch arrives via ultralytics and is pinned so a rebuild does not
+# silently swap the inference engine underneath a working setup.
+torch==2.13.0
+
+# Testing
+pytest==8.3.4

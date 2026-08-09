@@ -102,6 +102,26 @@ jobs:
       - working-directory: ml
         run: python -m pytest -q
 
+  vision:
+    name: Vision tests
+    runs-on: ubuntu-latest
+    # No camera on a CI runner, so only the logic around the model is
+    # covered — counting, confidence reporting, argument handling. The
+    # detector's own accuracy is Ultralytics' to test, and asserting it
+    # here would be testing someone else's weights.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      # Not vision/requirements.txt: that pulls torch and opencv, which
+      # is hundreds of megabytes to run tests that touch neither. The
+      # modules under test import them lazily for exactly this reason.
+      - run: pip install pytest
+      - working-directory: vision
+        run: python -m pytest -q
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest

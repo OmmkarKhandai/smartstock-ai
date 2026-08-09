@@ -16,6 +16,13 @@ node_modules/
 *.tsbuildinfo
 .vite/
 
+# Model weights and captured frames — downloaded or generated, never
+# committed. Weights are large and reproducible; frames are pictures of
+# whatever the camera was pointed at.
+*.pt
+*.onnx
+captures/
+
 # Environment variables — never commit secrets
 .env
 .env.local
