@@ -1,6 +1,7 @@
 import { api } from '../api/client'
 import type { Alert, Machine, StockRow } from '../api/types'
 import type { BusinessProfile } from '../businessProfile'
+import { titleCase } from '../businessProfile'
 import { Card, Empty, ErrorNote, Loading, SeverityBadge, Stat, Table } from '../components/ui'
 import { useFetch } from '../hooks'
 
@@ -41,14 +42,7 @@ export function Dashboard({ profile }: { profile: BusinessProfile }) {
         {openAlerts.length === 0 ? (
           <Empty>Nothing needs attention.</Empty>
         ) : (
-          <Table
-            head={[
-              'Severity',
-              profile.unitSingular[0].toUpperCase() + profile.unitSingular.slice(1),
-              'Type',
-              'Message',
-            ]}
-          >
+          <Table head={['Severity', titleCase(profile.unitSingular), 'Type', 'Message']}>
             {openAlerts.slice(0, 8).map((alert) => (
               <tr key={alert.id}>
                 <td className="px-3 py-2">

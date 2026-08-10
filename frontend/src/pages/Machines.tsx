@@ -2,13 +2,10 @@ import { useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { Machine, MachineType, Site, StockRow, StoragePosition } from '../api/types'
 import type { BusinessProfile } from '../businessProfile'
-import { MACHINE_TYPE_LABEL } from '../businessProfile'
+import { MACHINE_TYPE_LABEL, titleCase } from '../businessProfile'
 import { ApiForm, Select, TextInput, Toolbar } from '../components/form'
 import { Button, Card, Empty, ErrorNote, Loading, Table } from '../components/ui'
 import { useFetch } from '../hooks'
-
-// Capitalised for a heading; the profile stores the mid-sentence form.
-const titleCase = (text: string) => text[0].toUpperCase() + text.slice(1)
 
 export function Machines({ profile }: { profile: BusinessProfile }) {
   const machines = useFetch<Machine[]>(() => api.machines(), [])

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ApiError, api } from '../api/client'
 import { BUSINESS_TYPE_LABEL } from '../api/types'
 import type { BusinessType } from '../api/types'
+import { BUSINESS_PROFILES } from '../businessProfile'
 import { Button, ErrorNote } from '../components/ui'
 
 type Mode = 'signin' | 'signup'
@@ -79,6 +80,9 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
   }
 
   const isSignup = mode === 'signup'
+  // The moment they answer the question, the "what next" line answers in
+  // their words. Before that it falls back to the neutral profile.
+  const nextSteps = BUSINESS_PROFILES[businessType || 'other']
 
   return (
     <main className="flex min-h-full items-center justify-center p-6">
@@ -218,7 +222,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
 
         <p className="text-xs text-slate-500">
           {isSignup
-            ? 'Your workspace starts empty — add a site, then a machine, then products.'
+            ? `Your workspace starts empty — add a ${nextSteps.siteSingular}, then a ${nextSteps.unitSingular}, then products.`
             : 'No account yet? Choose “Create account” above.'}
         </p>
       </form>

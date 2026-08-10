@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { Alert, AlertStatus, Machine } from '../api/types'
+import type { BusinessProfile } from '../businessProfile'
+import { titleCase } from '../businessProfile'
 import {
   Button,
   Card,
@@ -19,7 +21,7 @@ const FILTERS: { label: string; value: AlertStatus | 'all' }[] = [
   { label: 'All', value: 'all' },
 ]
 
-export function Alerts() {
+export function Alerts({ profile }: { profile: BusinessProfile }) {
   const [filter, setFilter] = useState<AlertStatus | 'all'>('open')
   const [actionError, setActionError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -76,7 +78,16 @@ export function Alerts() {
         ) : rows.length === 0 ? (
           <Empty>Nothing here.</Empty>
         ) : (
-          <Table head={['Severity', 'Machine', 'Type', 'Message', 'Status', '']}>
+          <Table
+            head={[
+              'Severity',
+              titleCase(profile.unitSingular),
+              'Type',
+              'Message',
+              'Status',
+              '',
+            ]}
+          >
             {rows.map((alert) => (
               <tr key={alert.id}>
                 <td className="px-3 py-2">

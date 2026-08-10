@@ -1,9 +1,11 @@
 import { api } from '../api/client'
 import type { Machine, Product, StockRow } from '../api/types'
+import type { BusinessProfile } from '../businessProfile'
+import { titleCase } from '../businessProfile'
 import { Card, Empty, ErrorNote, Loading, Table } from '../components/ui'
 import { useFetch } from '../hooks'
 
-export function Stock() {
+export function Stock({ profile }: { profile: BusinessProfile }) {
   const stock = useFetch<StockRow[]>(() => api.stock(), [])
   const machines = useFetch<Machine[]>(() => api.machines(), [])
   const products = useFetch<Product[]>(() => api.products(), [])
@@ -42,7 +44,7 @@ export function Stock() {
       {rows.length === 0 ? (
         <Empty>No stock recorded yet.</Empty>
       ) : (
-        <Table head={['Machine', 'Product', 'Units']}>
+        <Table head={[titleCase(profile.unitSingular), 'Product', 'Units']}>
           {rows.map((row) => (
             <tr key={`${row.machine}:${row.product}`}>
               <td className="px-3 py-2 font-medium">{row.machine}</td>

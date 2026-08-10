@@ -129,9 +129,9 @@ export default function App() {
         {tab === 'sites' && <Sites profile={profile} />}
         {tab === 'machines' && <Machines profile={profile} />}
         {tab === 'catalogue' && <Catalogue />}
-        {tab === 'stock' && <Stock />}
+        {tab === 'stock' && <Stock profile={profile} />}
         {tab === 'procurement' && <Procurement />}
-        {tab === 'alerts' && <Alerts />}
+        {tab === 'alerts' && <Alerts profile={profile} />}
       </main>
     </div>
   )

@@ -123,6 +123,13 @@ export const BUSINESS_PROFILES: Record<BusinessType, BusinessProfile> = {
 }
 
 /**
+ * Profiles store the mid-sentence form ("a store area has to stand
+ * somewhere"), so headings and column names capitalise it here rather
+ * than every profile carrying both spellings.
+ */
+export const titleCase = (text: string) => text[0].toUpperCase() + text.slice(1)
+
+/**
  * The profile for a tenant, or the neutral one while the tenant is still
  * loading. Never guesses a specific business from a null.
  */
