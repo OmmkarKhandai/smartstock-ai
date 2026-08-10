@@ -147,6 +147,45 @@ class StockCheckRead(BaseModel):
     created_at: datetime.datetime
 
 
+class StockEstimateCreate(BaseModel):
+    """What the estimator thinks is really at a position.
+
+    `recorded_units` is not accepted from the caller — the server reads
+    the ledger itself. A job that could supply both sides of the
+    comparison could make them agree.
+    """
+
+    machine_id: uuid.UUID
+    storage_position_id: uuid.UUID
+    product_id: uuid.UUID
+    estimated_units: Quantity = Field(ge=0)
+    lower_units: Quantity = Field(ge=0)
+    upper_units: Quantity = Field(ge=0)
+    based_on_check_id: uuid.UUID | None = None
+    hours_since_basis: float = Field(ge=0)
+    method: str = Field(min_length=1, max_length=40)
+    estimated_at: datetime.datetime | None = None
+
+
+class StockEstimateRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    machine_id: uuid.UUID
+    storage_position_id: uuid.UUID
+    product_id: uuid.UUID
+    estimated_units: Quantity
+    lower_units: Quantity
+    upper_units: Quantity
+    recorded_units: Quantity
+    based_on_check_id: uuid.UUID | None
+    hours_since_basis: float
+    method: str
+    estimated_at: datetime.datetime
+    created_at: datetime.datetime
+
+
 class StockMovementRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -6,6 +6,7 @@ Two subcommands:
     python -m ml alerts      --email <sim login>
     python -m ml maintenance --email <sim login>
     python -m ml staleness   --email <sim login>
+    python -m ml estimate    --email <sim login>
 
 `backtest` measures the models against each other on held-out history and
 prints the comparison. `alerts` fits the chosen model on all history,
@@ -33,7 +34,8 @@ from ml.alerts import (
 )
 from ml.backtest import backtest
 from ml.client import DEFAULT_BASE_URL, ForecastingClient
-from ml.data import build_demand_series
+from ml.data import build_demand_series, parse_moment
+from ml.estimate import Basis, estimate_position
 from ml.maintenance import MONITORED_SENSORS, assess_machine
 from ml.models import (
     GradientBoostingForecaster,
@@ -111,6 +113,20 @@ def build_parser() -> argparse.ArgumentParser:
     staleness.add_argument(
         "--dry-run", action="store_true",
         help="Print what would be raised without writing anything.",
+    )
+
+    estimate = sub.add_parser(
+        "estimate",
+        help="Estimate what manual locations actually have left.",
+    )
+    estimate.add_argument(
+        "--method", choices=("since_count", "flat_rate", "seasonal"),
+        default="seasonal",
+        help="Estimator to run (default seasonal). since_count is the naive floor.",
+    )
+    estimate.add_argument(
+        "--dry-run", action="store_true",
+        help="Print the estimates without writing anything.",
     )
     return parser
 
@@ -339,6 +355,133 @@ def run_staleness(args: argparse.Namespace) -> int:
     return 0
 
 
+def _latest_check_per_position(checks: list[dict]) -> dict[tuple[str, str], dict]:
+    """The most recent physical count for each position and product.
+
+    A count is the only number nobody had to remember to write down, so
+    it is the strongest starting point an estimate can have.
+    """
+    latest: dict[tuple[str, str], dict] = {}
+    for check in checks:
+        key = (check["storage_position_id"], check["product_id"])
+        seen = latest.get(key)
+        if seen is None or check["checked_at"] > seen["checked_at"]:
+            latest[key] = check
+    return latest
+
+
+def run_estimate(args: argparse.Namespace) -> int:
+    with _connect(args) as client:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        since = now - datetime.timedelta(days=args.history_days)
+
+        manual = {
+            machine["id"]: machine
+            for machine in client.machines()
+            if machine.get("tracking_mode") == "manual"
+        }
+        if not manual:
+            print("No manual locations — nothing to estimate.")
+            return 0
+
+        products = {p["id"]: p for p in client.products()}
+        checks = _latest_check_per_position(client.stock_checks())
+
+        # Recorded sales per position and product, and what the ledger
+        # currently claims is there.
+        sales: dict[tuple[str, str], list[tuple[datetime.datetime, float]]] = {}
+        for row in client.sales_history(since, now):
+            if row["machine_id"] not in manual or not row["storage_position_id"]:
+                continue
+            key = (row["storage_position_id"], row["product_id"])
+            sales.setdefault(key, []).append(
+                (parse_moment(row["occurred_at"]), abs(float(row["quantity"])))
+            )
+
+        recorded: dict[tuple[str, str], float] = {}
+        positions: dict[tuple[str, str], str] = {}
+        for row in client.stock():
+            if row["machine_id"] not in manual:
+                continue
+            key = (row["storage_position_id"], row["product_id"])
+            recorded[key] = recorded.get(key, 0.0) + float(row["quantity"])
+            positions[key] = row["machine_id"]
+
+        estimates = []
+        skipped = 0
+        for key, machine_id in positions.items():
+            position_id, product_id = key
+            check = checks.get(key)
+            if check is not None:
+                basis = Basis(
+                    units=float(check["counted_units"]),
+                    at=parse_moment(check["checked_at"]),
+                    check_id=check["id"],
+                )
+            else:
+                # Never counted: start from the ledger and record that
+                # it did. Weaker, because the ledger is exactly what
+                # drifts — the estimate can only say how much *more* has
+                # gone since, not correct what was already wrong.
+                basis = Basis(units=recorded[key], at=since, check_id=None)
+            estimate = estimate_position(
+                machine_id=machine_id,
+                storage_position_id=position_id,
+                product_id=product_id,
+                machine_name=manual[machine_id]["name"],
+                product_sku=products.get(product_id, {}).get("sku", product_id[:8]),
+                basis=basis,
+                recorded=recorded[key],
+                sales=sales.get(key, []),
+                history_start=since,
+                now=now,
+                method=args.method,
+            )
+            if estimate is None:
+                skipped += 1
+                continue
+            estimates.append(estimate)
+
+        print(f"method             {args.method}")
+        print(f"manual locations   {len(manual)}")
+        print(f"positions          {len(positions)}")
+        print(f"no history yet     {skipped}")
+        print()
+        for estimate in sorted(estimates, key=lambda e: -e.drift):
+            flag = "COUNT" if estimate.worth_counting else "ok   "
+            print(
+                f"  {flag} {estimate.machine_name:<12} {estimate.product_sku:<12} "
+                f"{estimate.describe()}"
+            )
+
+        if not estimates:
+            print("Nothing estimable yet — no recorded sales at manual locations.")
+            return 0
+
+        print()
+        for estimate in estimates:
+            if args.dry_run:
+                continue
+            client.create_stock_estimate(
+                {
+                    "machine_id": estimate.machine_id,
+                    "storage_position_id": estimate.storage_position_id,
+                    "product_id": estimate.product_id,
+                    "estimated_units": round(estimate.estimated, 3),
+                    "lower_units": round(estimate.lower, 3),
+                    "upper_units": round(estimate.upper, 3),
+                    "based_on_check_id": estimate.basis.check_id,
+                    "hours_since_basis": estimate.hours_since_basis,
+                    "method": estimate.method,
+                }
+            )
+        if args.dry_run:
+            print(f"Dry run — {len(estimates)} estimate(s) not written.")
+        else:
+            print(f"Wrote {len(estimates)} estimate(s).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "backtest":
@@ -347,6 +490,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_maintenance(args)
     if args.command == "staleness":
         return run_staleness(args)
+    if args.command == "estimate":
+        return run_estimate(args)
     return run_alerts(args)
 
 

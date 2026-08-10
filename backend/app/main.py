@@ -15,6 +15,7 @@ from app.features.alerts.router import router as alerts_router
 from app.features.auth.router import router as auth_router
 from app.features.health.router import router as health_router
 from app.features.inventory.router import router as inventory_router
+from app.features.inventory.estimate_router import router as stock_estimates_router
 from app.features.inventory.stock_check_router import router as stock_checks_router
 from app.features.inventory.stock_movement_router import (
     router as stock_movements_router,
@@ -61,6 +62,7 @@ app.include_router(batches_router)
 app.include_router(inventory_router)
 app.include_router(stock_movements_router)
 app.include_router(stock_checks_router)
+app.include_router(stock_estimates_router)
 app.include_router(sensors_router)
 app.include_router(alerts_router)
 app.include_router(procurement_router)

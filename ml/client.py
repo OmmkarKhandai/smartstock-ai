@@ -216,6 +216,16 @@ class ForecastingClient:
 
     # --- writes ---
 
+    def create_stock_estimate(self, estimate: dict) -> dict:
+        response = self._http.post(
+            "/stock-estimates",
+            json=estimate,
+            headers={"Authorization": f"Bearer {self._token}"},
+        )
+        if not response.is_success:
+            raise ApiError("POST", "/stock-estimates", response)
+        return response.json()
+
     def create_alert(self, alert: dict) -> dict:
         response = self._http.post(
             "/alerts",
