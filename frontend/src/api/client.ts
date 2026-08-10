@@ -123,6 +123,20 @@ export const api = {
     })
   },
 
+  // Creates a tenant *and* its first admin together — the only account
+  // that can exist without an existing admin to invite it. Every later
+  // user is created by an admin through POST /users.
+  signup: (body: {
+    tenant_name: string
+    email: string
+    password: string
+    full_name?: string | null
+  }) =>
+    request<{ user: User; access_token: string }>('/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   // Only the server can clear an httpOnly cookie, so logout is a request
   // rather than a local variable being set to null.
   logout: () => request<void>('/auth/logout', { method: 'POST' }),

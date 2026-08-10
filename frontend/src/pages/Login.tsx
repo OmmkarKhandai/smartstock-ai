@@ -2,36 +2,73 @@ import { useState } from 'react'
 import { ApiError, api } from '../api/client'
 import { Button, ErrorNote } from '../components/ui'
 
+type Mode = 'signin' | 'signup'
+
+const FIELD =
+  'mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-500'
+
+// The backend refuses anything shorter, and bcrypt ignores past 72 bytes.
+// Said here rather than discovered through a 422.
+const MIN_PASSWORD = 8
+
 export function Login({ onSignedIn }: { onSignedIn: () => void }) {
+  const [mode, setMode] = useState<Mode>('signin')
+
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [tenantName, setTenantName] = useState('')
+  const [fullName, setFullName] = useState('')
+
   // Emails are unique per tenant, not globally, so the same address can
   // exist in two tenants. The backend answers 409 in that case and this
-  // field appears — asking for it up front would be noise for everyone
-  // else.
+  // field appears then — asking everyone for it up front would be noise
+  // for the many to serve the few.
   const [tenantId, setTenantId] = useState('')
   const [needsTenant, setNeedsTenant] = useState(false)
+
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  function switchTo(next: Mode) {
+    setMode(next)
+    setError(null)
+    setNeedsTenant(false)
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      await api.login(email, password, tenantId || undefined)
+      if (mode === 'signup') {
+        // Signing up also signs you in: the response sets the session
+        // cookie, so there is no reason to make someone type the same
+        // details twice.
+        await api.signup({
+          tenant_name: tenantName,
+          email,
+          password,
+          full_name: fullName || null,
+        })
+      } else {
+        await api.login(email, password, tenantId || undefined)
+      }
       onSignedIn()
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 409) {
+      if (caught instanceof ApiError && caught.status === 409 && mode === 'signin') {
         setNeedsTenant(true)
         setError('That email exists in more than one tenant. Enter the tenant id.')
+      } else if (caught instanceof ApiError) {
+        setError(caught.message)
       } else {
-        setError(caught instanceof ApiError ? caught.message : 'Sign in failed.')
+        setError(mode === 'signup' ? 'Could not create the account.' : 'Sign in failed.')
       }
     } finally {
       setBusy(false)
     }
   }
+
+  const isSignup = mode === 'signup'
 
   return (
     <main className="flex min-h-full items-center justify-center p-6">
@@ -41,10 +78,48 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
       >
         <div>
           <h1 className="text-lg font-semibold">SmartStock AI</h1>
-          <p className="text-sm text-slate-500">Sign in to your tenant</p>
+          <p className="text-sm text-slate-500">
+            {isSignup
+              ? 'Create an account and its workspace'
+              : 'Sign in to your workspace'}
+          </p>
+        </div>
+
+        <div className="flex rounded-md border border-slate-200 p-0.5 text-sm">
+          {(['signin', 'signup'] as Mode[]).map((option) => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => switchTo(option)}
+              className={`flex-1 rounded px-3 py-1.5 font-medium transition ${
+                mode === option
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {option === 'signin' ? 'Sign in' : 'Create account'}
+            </button>
+          ))}
         </div>
 
         {error && <ErrorNote message={error} />}
+
+        {isSignup && (
+          <label className="block text-sm">
+            <span className="font-medium text-slate-700">Company or team name</span>
+            <input
+              required
+              value={tenantName}
+              onChange={(e) => setTenantName(e.target.value)}
+              placeholder="Acme Vending"
+              className={FIELD}
+            />
+            <span className="mt-1 block text-xs text-slate-500">
+              This creates your workspace. You'll be its admin, and nobody
+              outside it can see your data.
+            </span>
+          </label>
+        )}
 
         <label className="block text-sm">
           <span className="font-medium text-slate-700">Email</span>
@@ -53,19 +128,36 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 outline-none focus:border-slate-500"
+            className={FIELD}
           />
         </label>
+
+        {isSignup && (
+          <label className="block text-sm">
+            <span className="font-medium text-slate-700">Your name (optional)</span>
+            <input
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              className={FIELD}
+            />
+          </label>
+        )}
 
         <label className="block text-sm">
           <span className="font-medium text-slate-700">Password</span>
           <input
             type="password"
             required
+            minLength={isSignup ? MIN_PASSWORD : undefined}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 outline-none focus:border-slate-500"
+            className={FIELD}
           />
+          {isSignup && (
+            <span className="mt-1 block text-xs text-slate-500">
+              At least {MIN_PASSWORD} characters.
+            </span>
+          )}
         </label>
 
         {needsTenant && (
@@ -74,17 +166,25 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
             <input
               value={tenantId}
               onChange={(e) => setTenantId(e.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-slate-500"
+              className={`${FIELD} font-mono text-xs`}
             />
           </label>
         )}
 
         <Button type="submit" disabled={busy}>
-          {busy ? 'Signing in…' : 'Sign in'}
+          {busy
+            ? isSignup
+              ? 'Creating…'
+              : 'Signing in…'
+            : isSignup
+              ? 'Create account'
+              : 'Sign in'}
         </Button>
 
         <p className="text-xs text-slate-500">
-          No account? The simulator creates one each run and prints the login.
+          {isSignup
+            ? 'Your workspace starts empty — add a site, then a machine, then products.'
+            : 'No account yet? Choose “Create account” above.'}
         </p>
       </form>
     </main>

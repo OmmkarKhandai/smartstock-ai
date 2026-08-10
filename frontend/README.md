@@ -15,13 +15,20 @@ npm run dev      # http://localhost:5173
 npm run build    # type-check and production build
 ```
 
-Sign in with the email the simulator printed and the password
-`simulated-hardware-1`.
+Then either **create an account** on the login page — that makes a
+workspace with you as its admin, starting empty — or sign in with the
+email the simulator printed and the password `simulated-hardware-1`,
+which comes with a fleet and history already in it.
+
+> Use a real-looking email domain. `example.com` works;
+> `.test`, `.invalid` and `.localhost` are rejected as RFC 2606 reserved
+> names by the backend's email validation.
 
 ## Views
 
 | View | What it does |
 |---|---|
+| Login | sign in, or create an account and its workspace |
 | Dashboard | machine count, units on hand, open and critical alert counts, recent open alerts |
 | Sites | create, edit and delete sites |
 | Machines | create, edit and delete machines; a new machine gets its first storage position in the same step |
