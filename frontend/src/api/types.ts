@@ -51,7 +51,16 @@ export interface Site {
   address: string | null
 }
 
-export type MachineType = 'vending_machine' | 'smart_shelf' | 'warehouse'
+// Where stock sits inside a site. "Machine" is the historical name and
+// stays in the API; which of these a tenant is *offered*, and what they
+// are called on screen, comes from the business profile.
+export type MachineType =
+  | 'vending_machine'
+  | 'smart_shelf'
+  | 'warehouse'
+  | 'store_section'
+  | 'counter'
+  | 'cold_storage'
 
 export interface Machine {
   id: string

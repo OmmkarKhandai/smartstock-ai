@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { Machine, Site } from '../api/types'
+import type { BusinessProfile } from '../businessProfile'
 import { ApiForm, TextInput, Toolbar } from '../components/form'
 import { Button, Card, Empty, ErrorNote, Loading, Table } from '../components/ui'
 import { useFetch } from '../hooks'
 
-export function Sites() {
+export function Sites({ profile }: { profile: BusinessProfile }) {
   const sites = useFetch<Site[]>(() => api.sites(), [])
   const machines = useFetch<Machine[]>(() => api.machines(), [])
 
@@ -28,7 +29,9 @@ export function Sites() {
       sites.reload()
     } catch (caught) {
       setRowError(
-        caught instanceof ApiError ? caught.message : 'Could not delete the site.',
+        caught instanceof ApiError
+          ? caught.message
+          : `Could not delete the ${profile.siteSingular}.`,
       )
     }
   }
@@ -56,12 +59,12 @@ export function Sites() {
           setEditing(null)
           setAdding((open) => !open)
         }}
-        addLabel="Add site"
+        addLabel={`Add ${profile.siteSingular}`}
       >
         <ApiForm
           onSubmit={() => api.createSite({ name, address: address || null })}
           onDone={done}
-          submitLabel="Create site"
+          submitLabel={`Create ${profile.siteSingular}`}
         >
           {fields}
         </ApiForm>
@@ -83,15 +86,18 @@ export function Sites() {
 
       {rowError && <ErrorNote message={rowError} />}
 
-      <Card title={`Sites (${rows.length})`}>
+      <Card title={`${profile.siteTab} (${rows.length})`}>
         {sites.error ? (
           <ErrorNote message={sites.error} />
         ) : sites.loading ? (
           <Loading />
         ) : rows.length === 0 ? (
-          <Empty>No sites yet. Everything else hangs off one of these.</Empty>
+          <Empty>
+            No {profile.siteTab.toLowerCase()} yet. Everything else hangs off one
+            of these.
+          </Empty>
         ) : (
-          <Table head={['Name', 'Address', 'Machines', '']}>
+          <Table head={['Name', 'Address', profile.unitTab, '']}>
             {rows.map((site) => (
               <tr key={site.id}>
                 <td className="px-3 py-2 font-medium">{site.name}</td>

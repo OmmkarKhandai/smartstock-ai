@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, setUnauthenticatedHandler } from './api/client'
 import type { Tenant, User } from './api/types'
+import type { BusinessProfile } from './businessProfile'
+import { profileFor } from './businessProfile'
 import { Button } from './components/ui'
 import { Alerts } from './pages/Alerts'
 import { Catalogue } from './pages/Catalogue'
@@ -20,10 +22,13 @@ type Tab =
   | 'procurement'
   | 'alerts'
 
-const TABS: { id: Tab; label: string }[] = [
+// Two of these read differently per business — a kirana shop has store
+// areas in shops, a vending operator has machines on sites — so the
+// labels come from the profile rather than being fixed here.
+const tabsFor = (profile: BusinessProfile): { id: Tab; label: string }[] => [
   { id: 'dashboard', label: 'Dashboard' },
-  { id: 'sites', label: 'Sites' },
-  { id: 'machines', label: 'Machines' },
+  { id: 'sites', label: profile.siteTab },
+  { id: 'machines', label: profile.unitTab },
   { id: 'catalogue', label: 'Catalogue' },
   { id: 'stock', label: 'Stock' },
   { id: 'procurement', label: 'Procurement' },
@@ -66,6 +71,8 @@ export default function App() {
     )
   }
 
+  const profile = profileFor(tenant)
+
   if (!user) {
     return (
       <Login
@@ -101,7 +108,7 @@ export default function App() {
           </Button>
         </div>
         <nav className="mx-auto flex max-w-6xl gap-1 px-4">
-          {TABS.map((option) => (
+          {tabsFor(profile).map((option) => (
             <button
               key={option.id}
               onClick={() => setTab(option.id)}
@@ -118,9 +125,9 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl p-4">
-        {tab === 'dashboard' && <Dashboard />}
-        {tab === 'sites' && <Sites />}
-        {tab === 'machines' && <Machines />}
+        {tab === 'dashboard' && <Dashboard profile={profile} />}
+        {tab === 'sites' && <Sites profile={profile} />}
+        {tab === 'machines' && <Machines profile={profile} />}
         {tab === 'catalogue' && <Catalogue />}
         {tab === 'stock' && <Stock />}
         {tab === 'procurement' && <Procurement />}

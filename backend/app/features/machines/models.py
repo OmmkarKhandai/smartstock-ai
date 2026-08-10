@@ -21,9 +21,25 @@ from app.core.mixins import TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMix
 
 
 class MachineType(str, enum.Enum):
+    """A place stock sits, inside a site.
+
+    "Machine" is the historical name and stays as the table and route
+    name, but the list is not machines-only: a kirana shop's stock sits
+    on an aisle, behind a counter and in a fridge, and calling those
+    machines in the *database* is harmless while calling them that in
+    the *interface* is not. Which of these a tenant is offered follows
+    from tenants.business_type — see the frontend's business profiles.
+
+    Adding to this list is exactly what ADR-001 is for: one table, one
+    type enum, no new tables per kind.
+    """
+
     VENDING_MACHINE = "vending_machine"
     SMART_SHELF = "smart_shelf"
     WAREHOUSE = "warehouse"
+    STORE_SECTION = "store_section"
+    COUNTER = "counter"
+    COLD_STORAGE = "cold_storage"
 
 
 class Machine(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):

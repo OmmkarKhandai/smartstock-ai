@@ -1,22 +1,16 @@
 import { useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { Machine, MachineType, Site, StockRow, StoragePosition } from '../api/types'
+import type { BusinessProfile } from '../businessProfile'
+import { MACHINE_TYPE_LABEL } from '../businessProfile'
 import { ApiForm, Select, TextInput, Toolbar } from '../components/form'
 import { Button, Card, Empty, ErrorNote, Loading, Table } from '../components/ui'
 import { useFetch } from '../hooks'
 
-const TYPE_LABEL: Record<MachineType, string> = {
-  vending_machine: 'Vending machine',
-  smart_shelf: 'Smart shelf',
-  warehouse: 'Warehouse',
-}
+// Capitalised for a heading; the profile stores the mid-sentence form.
+const titleCase = (text: string) => text[0].toUpperCase() + text.slice(1)
 
-const TYPE_OPTIONS = (Object.keys(TYPE_LABEL) as MachineType[]).map((value) => ({
-  value,
-  label: TYPE_LABEL[value],
-}))
-
-export function Machines() {
+export function Machines({ profile }: { profile: BusinessProfile }) {
   const machines = useFetch<Machine[]>(() => api.machines(), [])
   const sites = useFetch<Site[]>(() => api.sites(), [])
   const stock = useFetch<StockRow[]>(() => api.stock(), [])
@@ -28,16 +22,21 @@ export function Machines() {
 
   const [name, setName] = useState('')
   const [siteId, setSiteId] = useState('')
-  const [type, setType] = useState<MachineType>('vending_machine')
-  // A machine with nowhere to put stock is useless, and creating the
+  const [type, setType] = useState<MachineType>(profile.unitTypes[0])
+  // A unit with nowhere to put stock is useless, and creating the
   // first position by hand afterwards is a step everyone forgets.
-  const [positionCode, setPositionCode] = useState('SLOT-1')
+  const [positionCode, setPositionCode] = useState(profile.positionPlaceholder)
+
+  const typeOptions = profile.unitTypes.map((value) => ({
+    value,
+    label: MACHINE_TYPE_LABEL[value],
+  }))
 
   function startAdd() {
     setName('')
     setSiteId(sites.data?.[0]?.id ?? '')
-    setType('vending_machine')
-    setPositionCode('SLOT-1')
+    setType(profile.unitTypes[0])
+    setPositionCode(profile.positionPlaceholder)
     setEditing(null)
     setAdding((open) => !open)
   }
@@ -64,7 +63,9 @@ export function Machines() {
       machines.reload()
     } catch (caught) {
       setRowError(
-        caught instanceof ApiError ? caught.message : 'Could not delete the machine.',
+        caught instanceof ApiError
+          ? caught.message
+          : `Could not delete the ${profile.unitSingular}.`,
       )
     }
   }
@@ -89,27 +90,29 @@ export function Machines() {
   return (
     <div className="space-y-4">
       {(sites.data ?? []).length === 0 && !sites.loading ? (
-        <ErrorNote message="Create a site first — a machine has to stand somewhere." />
+        <ErrorNote
+          message={`Create a ${profile.siteSingular} first — a ${profile.unitSingular} has to stand somewhere.`}
+        />
       ) : (
-        <Toolbar open={adding} onToggle={startAdd} addLabel="Add machine">
+        <Toolbar open={adding} onToggle={startAdd} addLabel={profile.unitAdd}>
           <ApiForm
             onSubmit={createMachineWithPosition}
             onDone={done}
-            submitLabel="Create machine"
+            submitLabel={profile.unitAdd}
           >
             <TextInput label="Name" value={name} onChange={setName} required />
             <Select
-              label="Site"
+              label={titleCase(profile.siteSingular)}
               value={siteId}
               onChange={setSiteId}
               options={(sites.data ?? []).map((s) => ({ value: s.id, label: s.name }))}
-              placeholder="Choose a site"
+              placeholder={`Choose a ${profile.siteSingular}`}
             />
             <Select
               label="Type"
               value={type}
               onChange={setType}
-              options={TYPE_OPTIONS}
+              options={typeOptions}
             />
             <TextInput
               label="First storage position"
@@ -130,7 +133,7 @@ export function Machines() {
           >
             <TextInput label="Name" value={name} onChange={setName} required />
             <Select
-              label="Site"
+              label={titleCase(profile.siteSingular)}
               value={siteId}
               onChange={setSiteId}
               options={(sites.data ?? []).map((s) => ({ value: s.id, label: s.name }))}
@@ -141,19 +144,30 @@ export function Machines() {
 
       {rowError && <ErrorNote message={rowError} />}
 
-      <Card title={`Machines (${rows.length})`}>
+      <Card title={`${profile.unitTab} (${rows.length})`}>
         {machines.error ? (
           <ErrorNote message={machines.error} />
         ) : machines.loading ? (
           <Loading />
         ) : rows.length === 0 ? (
-          <Empty>No machines yet.</Empty>
+          <Empty>No {profile.unitTab.toLowerCase()} yet.</Empty>
         ) : (
-          <Table head={['Name', 'Type', 'Site', 'Positions', 'Units', '']}>
+          <Table
+            head={[
+              'Name',
+              'Type',
+              titleCase(profile.siteSingular),
+              'Positions',
+              'Units',
+              '',
+            ]}
+          >
             {rows.map((machine) => (
               <tr key={machine.id}>
                 <td className="px-3 py-2 font-medium">{machine.name}</td>
-                <td className="px-3 py-2 text-slate-600">{TYPE_LABEL[machine.type]}</td>
+                <td className="px-3 py-2 text-slate-600">
+                  {MACHINE_TYPE_LABEL[machine.type]}
+                </td>
                 <td className="px-3 py-2 text-slate-600">
                   {siteName.get(machine.site_id) ?? '—'}
                 </td>

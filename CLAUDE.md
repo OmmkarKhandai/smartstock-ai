@@ -73,7 +73,17 @@ Backend uses **feature-based organisation**: `backend/app/core/`
 
 ## Architecture rules — do NOT violate
 - Single `machines` table with a `type` enum and `config` JSONB.
-  Never separate tables per machine type. (See ADR-001.)
+  Never separate tables per machine type. (See ADR-001.) The list is
+  not machines-only — `store_section`, `counter` and `cold_storage` are
+  where a shop's stock actually sits. "Machine" stays the table and
+  route name; what a *user* sees comes from the business profile.
+- **The interface's vocabulary is per business type, in one file:**
+  `frontend/src/businessProfile.ts` maps each `BusinessType` to its
+  words (tab names, singular nouns, button labels) and the machine
+  types it is offered. A kirana shop reads "Store areas" in "Shops"; a
+  vending operator reads "Machines" on "Sites". It is vocabulary and
+  defaults only — never permissions. A rule that actually matters
+  belongs in the API, which is the only thing a client cannot bypass.
 - Variable-count data lives in its own tables keyed by `machine_id`:
   `storage_positions`, `stock`, `transactions`, `sensor_readings`,
   `stock_movements`. Never as columns on `machines`.
@@ -512,7 +522,7 @@ and resolving an alert moved it from open to resolved. See
 ### Test counts
 | Suite | Tests | Needs | Interpreter |
 |---|---|---|---|
-| `backend` | 310 | a real Postgres, by design | WSL |
+| `backend` | 312 | a real Postgres, by design | WSL |
 | `simulator` | 53 | nothing | WSL |
 | `ml` | 86 | nothing | WSL |
 | `vision` | 14 | nothing (a camera only at runtime) | **Windows** |

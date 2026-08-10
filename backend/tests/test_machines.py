@@ -5,6 +5,45 @@ def _create_site(client, headers, name: str = "Test Site") -> str:
     return client.post("/sites", json={"name": name}, headers=headers).json()["id"]
 
 
+def test_every_machine_type_can_be_created(client, make_tenant):
+    """A shop keeps stock on an aisle, at a counter and in a fridge.
+
+    The frontend offers these per business type, so a value it offers
+    and the API rejects would be a dead option in a dropdown.
+    """
+    tenant = make_tenant(business_type="kirana_store")
+    site_id = _create_site(client, tenant["headers"], "Sharma Kirana")
+
+    for kind in (
+        "vending_machine",
+        "smart_shelf",
+        "warehouse",
+        "store_section",
+        "counter",
+        "cold_storage",
+    ):
+        response = client.post(
+            "/machines",
+            json={"site_id": site_id, "type": kind, "name": f"unit-{kind}"},
+            headers=tenant["headers"],
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["type"] == kind
+
+
+def test_unknown_machine_type_is_rejected(client, make_tenant):
+    tenant = make_tenant()
+    site_id = _create_site(client, tenant["headers"])
+
+    response = client.post(
+        "/machines",
+        json={"site_id": site_id, "type": "teleporter", "name": "Nope"},
+        headers=tenant["headers"],
+    )
+
+    assert response.status_code == 422
+
+
 def test_create_and_get_machine(client, make_tenant):
     tenant = make_tenant()
     site_id = _create_site(client, tenant["headers"])
