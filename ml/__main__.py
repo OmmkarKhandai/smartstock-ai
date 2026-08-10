@@ -321,8 +321,12 @@ def run_staleness(args: argparse.Namespace) -> int:
         rows = client.ledger_history(since, until)
         by_machine: dict[str, list[datetime.datetime]] = {}
         for row in rows:
+            # parse_moment, not fromisoformat: the API returns naive
+            # timestamps and everything else here is UTC-aware, so the
+            # raw parse produces datetimes that cannot be compared with
+            # `now` at all.
             by_machine.setdefault(row["machine_id"], []).append(
-                datetime.datetime.fromisoformat(row["occurred_at"])
+                parse_moment(row["occurred_at"])
             )
 
         reports = [
