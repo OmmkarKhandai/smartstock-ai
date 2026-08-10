@@ -5,12 +5,16 @@ Two subcommands:
     python -m ml backtest    --email <sim login>
     python -m ml alerts      --email <sim login>
     python -m ml maintenance --email <sim login>
+    python -m ml staleness   --email <sim login>
 
 `backtest` measures the models against each other on held-out history and
 prints the comparison. `alerts` fits the chosen model on all history,
 projects each machine forward to its stockout, and raises alerts.
 `maintenance` (M7) compares each machine's recent sensor behaviour with
 its own earlier norm and raises alerts for the ones drifting.
+`staleness` (M11) flags manual locations that have recorded nothing for
+longer than they usually go — the shopkeeper who is selling but not
+writing it down.
 
 Run the simulator first to have any history to work with — it prints the
 login it created.
@@ -35,6 +39,11 @@ from ml.models import (
     GradientBoostingForecaster,
     SeasonalAverageForecaster,
     default_forecasters,
+)
+from ml.staleness import (
+    STALENESS_ALERT_TYPE,
+    assess_location,
+    staleness_alerts_to_raise,
 )
 
 SIMULATOR_PASSWORD = "simulated-hardware-1"
@@ -91,6 +100,15 @@ def build_parser() -> argparse.ArgumentParser:
         "maintenance", help="Detect drifting sensors and raise maintenance alerts."
     )
     maintenance.add_argument(
+        "--dry-run", action="store_true",
+        help="Print what would be raised without writing anything.",
+    )
+
+    staleness = sub.add_parser(
+        "staleness",
+        help="Flag manual locations that have gone quiet for longer than usual.",
+    )
+    staleness.add_argument(
         "--dry-run", action="store_true",
         help="Print what would be raised without writing anything.",
     )
@@ -263,12 +281,72 @@ def run_maintenance(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_staleness(args: argparse.Namespace) -> int:
+    with _connect(args) as client:
+        until = datetime.datetime.now(datetime.timezone.utc)
+        since = until - datetime.timedelta(days=args.history_days)
+
+        manual = [
+            machine
+            for machine in client.machines()
+            if machine.get("tracking_mode") == "manual"
+        ]
+        if not manual:
+            print("No manual locations. A location that reports itself going")
+            print("quiet is a broken device — that is `maintenance`, not this.")
+            return 0
+
+        rows = client.ledger_history(since, until)
+        by_machine: dict[str, list[datetime.datetime]] = {}
+        for row in rows:
+            by_machine.setdefault(row["machine_id"], []).append(
+                datetime.datetime.fromisoformat(row["occurred_at"])
+            )
+
+        reports = [
+            assess_location(
+                machine["id"],
+                machine["name"],
+                by_machine.get(machine["id"], []),
+                until,
+            )
+            for machine in manual
+        ]
+
+        print(f"manual locations   {len(reports)}")
+        print(f"ledger rows read   {len(rows)}")
+        print()
+        for report in sorted(
+            reports, key=lambda r: -(r.hours_since_last or 0.0)
+        ):
+            flag = report.severity or "ok"
+            print(f"  {report.machine_name:<12} {flag:<8} {report.describe()}")
+
+        already_open = client.open_alerts(alert_type=STALENESS_ALERT_TYPE)
+        wanted = staleness_alerts_to_raise(reports, already_open)
+
+        print()
+        if not wanted:
+            print("No new recording-gap alerts to raise.")
+            return 0
+
+        for alert in wanted:
+            if args.dry_run:
+                print(f"  would raise [{alert['severity']}] {alert['message']}")
+            else:
+                client.create_alert(alert)
+                print(f"  raised [{alert['severity']}] {alert['message']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "backtest":
         return run_backtest(args)
     if args.command == "maintenance":
         return run_maintenance(args)
+    if args.command == "staleness":
+        return run_staleness(args)
     return run_alerts(args)
 
 

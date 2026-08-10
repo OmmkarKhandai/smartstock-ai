@@ -174,6 +174,43 @@ class ForecastingClient:
             cursor = slice_end
         return rows
 
+    def ledger_history(
+        self, since: datetime.datetime, until: datetime.datetime
+    ) -> list[dict]:
+        """Every transaction in the window, of any type.
+
+        Staleness asks "when did a person last write anything down
+        here", so a restock counts as much as a sale — unlike the
+        forecasting path, which wants sales only.
+        """
+        rows: list[dict] = []
+        cursor = since
+        while cursor < until:
+            slice_end = min(cursor + WINDOW, until)
+            page = self._get(
+                "/transactions",
+                since=cursor.isoformat(),
+                until=slice_end.isoformat(),
+                limit=LEDGER_LIMIT,
+            )
+            if len(page) >= LEDGER_LIMIT:
+                raise RuntimeError(
+                    f"a ledger window hit the {LEDGER_LIMIT}-row cap, so the "
+                    "gaps would be imaginary. Use a shorter WINDOW."
+                )
+            rows.extend(page)
+            cursor = slice_end
+        return rows
+
+    def stock_checks(self, machine_id: str | None = None) -> list[dict]:
+        """Physical counts, newest first.
+
+        There is no `since` filter on the endpoint, so this takes the
+        newest page rather than pretending to window. The estimator only
+        needs the most recent count per position, which is at the front.
+        """
+        return self._get("/stock-checks", machine_id=machine_id, limit=2000)
+
     def open_alerts(self, alert_type: str | None = None) -> list[dict]:
         return self._get("/alerts", status="open", alert_type=alert_type)
 
