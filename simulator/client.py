@@ -127,12 +127,21 @@ class SmartStockClient:
     def create_site(self, name: str) -> str:
         return self._request("POST", "/sites", json={"name": name}).json()["id"]
 
-    def create_machine(self, site_id: str, machine_type: str, name: str) -> str:
-        return self._request(
-            "POST",
-            "/machines",
-            json={"site_id": site_id, "type": machine_type, "name": name},
-        ).json()["id"]
+    def create_machine(
+        self,
+        site_id: str,
+        machine_type: str,
+        name: str,
+        tracking_mode: str | None = None,
+    ) -> str:
+        payload: dict[str, Any] = {
+            "site_id": site_id,
+            "type": machine_type,
+            "name": name,
+        }
+        if tracking_mode is not None:
+            payload["tracking_mode"] = tracking_mode
+        return self._request("POST", "/machines", json=payload).json()["id"]
 
     def create_position(
         self, machine_id: str, code: str, parent_position_id: str | None = None
@@ -147,10 +156,53 @@ class SmartStockClient:
             },
         ).json()["id"]
 
-    def create_product(self, sku: str, name: str) -> str:
+    def create_product(
+        self,
+        sku: str,
+        name: str,
+        unit: str = "each",
+        sold_loose: bool = False,
+    ) -> str:
         return self._request(
-            "POST", "/products", json={"sku": sku, "name": name}
+            "POST",
+            "/products",
+            json={
+                "sku": sku,
+                "name": name,
+                "unit": unit,
+                "sold_loose": sold_loose,
+            },
         ).json()["id"]
+
+    def post_stock_check(
+        self,
+        *,
+        machine_id: str,
+        storage_position_id: str,
+        product_id: str,
+        counted_units: float,
+        checked_at: datetime.datetime,
+        source: str = "manual",
+    ) -> httpx.Response:
+        """Record a physical count.
+
+        In a kirana run this carries the simulator's *true* stock, which
+        is the one number in the whole run that is not drifting. It is
+        what a shopkeeper actually walking the shop with a weighing scale
+        would produce, and it never changes stock — see ADR-004.
+        """
+        return self._request(
+            "POST",
+            "/stock-checks",
+            json={
+                "machine_id": machine_id,
+                "storage_position_id": storage_position_id,
+                "product_id": product_id,
+                "source": source,
+                "counted_units": round(counted_units, 3),
+                "checked_at": iso(checked_at),
+            },
+        )
 
     def create_batch(
         self, product_id: str, batch_code: str, expiry_date: str | None

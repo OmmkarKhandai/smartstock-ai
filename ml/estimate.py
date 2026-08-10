@@ -10,7 +10,13 @@ on Monday, it's Thursday, it's probably half gone.* Formally — start
 from the last physical count, subtract what this location usually sells
 in the time since, and say how sure you are.
 
-    estimate = last_count - (consumption rate x elapsed trading hours)
+    estimate = last_count
+             + stock recorded as arriving since
+             - (consumption rate x elapsed trading hours)
+
+Deliveries are added back because they *are* recorded even in a shop
+that records no sales: a sack arrives with a bill and a supplier
+expecting payment. Sales are the thing nobody writes down.
 
 **Three models, so the comparison is possible.** M6 established that a
 flexible model can lose to a simple one and that only a baseline
@@ -232,9 +238,19 @@ def estimate_position(
     sales: list[tuple[datetime.datetime, float]],
     history_start: datetime.datetime,
     now: datetime.datetime,
+    additions: float = 0.0,
     method: str = "seasonal",
 ) -> Estimate | None:
-    """Estimate what is really at one position, or None if unknowable."""
+    """Estimate what is really at one position, or None if unknowable.
+
+    `additions` is stock recorded as *arriving* since the basis — the
+    restocks and upward adjustments. Deliveries are written down even in
+    a shop that never writes down sales, because a sack of rice comes
+    with a bill and a supplier expecting payment. Leaving them out was
+    the first version's biggest error: every estimate went stale the
+    moment a shelf was refilled, and the whole thing scored worse than
+    assuming nothing had happened at all.
+    """
     moments = [moment for moment, _units in sales]
     hours = open_hours(moments) if moments else set()
     elapsed = active_hours_between(basis.at, now, hours) if hours else 0.0
@@ -255,7 +271,7 @@ def estimate_position(
                 return None
             consumed = consumed_seasonal(rates, basis.at, now, hours)
 
-    estimated = max(0.0, basis.units - consumed)
+    estimated = max(0.0, basis.units + additions - consumed)
     half = band(consumed, elapsed)
     return Estimate(
         machine_id=machine_id,

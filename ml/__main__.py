@@ -7,6 +7,7 @@ Two subcommands:
     python -m ml maintenance --email <sim login>
     python -m ml staleness   --email <sim login>
     python -m ml estimate    --email <sim login>
+    python -m ml score       --email <sim login>
 
 `backtest` measures the models against each other on held-out history and
 prints the comparison. `alerts` fits the chosen model on all history,
@@ -127,6 +128,11 @@ def build_parser() -> argparse.ArgumentParser:
     estimate.add_argument(
         "--dry-run", action="store_true",
         help="Print the estimates without writing anything.",
+    )
+
+    sub.add_parser(
+        "score",
+        help="Score the estimators against physical counts (M11 step 5).",
     )
     return parser
 
@@ -390,13 +396,20 @@ def run_estimate(args: argparse.Namespace) -> int:
         # Recorded sales per position and product, and what the ledger
         # currently claims is there.
         sales: dict[tuple[str, str], list[tuple[datetime.datetime, float]]] = {}
-        for row in client.sales_history(since, now):
+        arrivals: dict[tuple[str, str], list[tuple[datetime.datetime, float]]] = {}
+        for row in client.ledger_history(since, now):
             if row["machine_id"] not in manual or not row["storage_position_id"]:
                 continue
             key = (row["storage_position_id"], row["product_id"])
-            sales.setdefault(key, []).append(
-                (parse_moment(row["occurred_at"]), abs(float(row["quantity"])))
-            )
+            quantity = float(row["quantity"])
+            moment = parse_moment(row["occurred_at"])
+            if row["type"] == "sale":
+                sales.setdefault(key, []).append((moment, abs(quantity)))
+            elif quantity > 0:
+                # A delivery. Recorded even where sales are not, so it
+                # has to be added back or every estimate goes stale the
+                # moment a shelf is refilled.
+                arrivals.setdefault(key, []).append((moment, quantity))
 
         recorded: dict[tuple[str, str], float] = {}
         positions: dict[tuple[str, str], str] = {}
@@ -424,6 +437,11 @@ def run_estimate(args: argparse.Namespace) -> int:
                 # drifts — the estimate can only say how much *more* has
                 # gone since, not correct what was already wrong.
                 basis = Basis(units=recorded[key], at=since, check_id=None)
+            additions = sum(
+                units
+                for moment, units in arrivals.get(key, [])
+                if moment >= basis.at
+            )
             estimate = estimate_position(
                 machine_id=machine_id,
                 storage_position_id=position_id,
@@ -435,6 +453,7 @@ def run_estimate(args: argparse.Namespace) -> int:
                 sales=sales.get(key, []),
                 history_start=since,
                 now=now,
+                additions=additions,
                 method=args.method,
             )
             if estimate is None:
@@ -482,6 +501,150 @@ def run_estimate(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_score(args: argparse.Namespace) -> int:
+    """Score the estimators against physical counts.
+
+    A proper held-out test, in time order. For each position the most
+    recent count is the ground truth; the count before it is the basis;
+    only ledger rows dated before the truth count are allowed in. So
+    every method is answering "what is on this shelf right now?" without
+    having seen the answer — which is the only version of the question
+    worth measuring.
+
+    The `records` row is not a model. It is what the app would tell you
+    today with no estimator at all, and it is the number that actually
+    has to be beaten.
+    """
+    with _connect(args) as client:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        since = now - datetime.timedelta(days=args.history_days)
+
+        manual = {
+            machine["id"]: machine
+            for machine in client.machines()
+            if machine.get("tracking_mode") == "manual"
+        }
+        products = {p["id"]: p for p in client.products()}
+
+        checks: dict[tuple[str, str], list[dict]] = {}
+        for check in client.stock_checks():
+            if check["machine_id"] not in manual:
+                continue
+            key = (check["storage_position_id"], check["product_id"])
+            checks.setdefault(key, []).append(check)
+
+        ledger: dict[tuple[str, str], list[dict]] = {}
+        for row in client.ledger_history(since, now):
+            if row["machine_id"] not in manual or not row["storage_position_id"]:
+                continue
+            key = (row["storage_position_id"], row["product_id"])
+            ledger.setdefault(key, []).append(row)
+
+        methods = ("since_count", "flat_rate", "seasonal")
+        errors: dict[str, list[float]] = {m: [] for m in methods}
+        errors["records"] = []
+        prompts: dict[str, list[bool]] = {m: [] for m in methods}
+        real_drift: list[float] = []
+        scored = 0
+
+        for key, position_checks in checks.items():
+            ordered = sorted(position_checks, key=lambda c: c["checked_at"])
+            if len(ordered) < 2:
+                continue
+            truth, basis_check = ordered[-1], ordered[-2]
+            truth_at = parse_moment(truth["checked_at"])
+            actual = float(truth["counted_units"])
+
+            rows = ledger.get(key, [])
+            recorded = sum(
+                float(row["quantity"])
+                for row in rows
+                if parse_moment(row["occurred_at"]) <= truth_at
+            )
+            sales = [
+                (parse_moment(row["occurred_at"]), abs(float(row["quantity"])))
+                for row in rows
+                if row["type"] == "sale" and parse_moment(row["occurred_at"]) < truth_at
+            ]
+            if not sales:
+                continue
+
+            # Stock recorded as arriving between the two counts. A
+            # delivery is written down even where sales are not.
+            basis_at = parse_moment(basis_check["checked_at"])
+            additions = sum(
+                float(row["quantity"])
+                for row in rows
+                if float(row["quantity"]) > 0
+                and basis_at <= parse_moment(row["occurred_at"]) <= truth_at
+            )
+
+            position_id, product_id = key
+            machine_id = rows[0]["machine_id"]
+            errors["records"].append(abs(recorded - actual))
+            real_drift.append(abs(recorded - actual))
+
+            for method in methods:
+                estimate = estimate_position(
+                    machine_id=machine_id,
+                    storage_position_id=position_id,
+                    product_id=product_id,
+                    machine_name=manual[machine_id]["name"],
+                    product_sku=products.get(product_id, {}).get("sku", ""),
+                    basis=Basis(
+                        units=float(basis_check["counted_units"]),
+                        at=parse_moment(basis_check["checked_at"]),
+                        check_id=basis_check["id"],
+                    ),
+                    recorded=recorded,
+                    sales=sales,
+                    history_start=since,
+                    now=truth_at,
+                    additions=additions,
+                    method=method,
+                )
+                if estimate is None:
+                    continue
+                errors[method].append(abs(estimate.estimated - actual))
+                prompts[method].append(estimate.worth_counting)
+            scored += 1
+
+        if not scored:
+            print("Nothing to score: needs two physical counts and some")
+            print("recorded sales at a manual location. Run:")
+            print("  python -m simulator --kirana --ticks 1344")
+            return 1
+
+        print(f"positions scored   {scored}")
+        print(f"history days       {args.history_days}")
+        print(f"mean real drift    {sum(real_drift) / len(real_drift):6.2f} units")
+        print()
+        print(f"  {'method':<14} {'MAE':>8}  {'vs records':>11}  prompts")
+
+        records_mae = sum(errors["records"]) / len(errors["records"])
+        for name in ("records", *methods):
+            values = errors[name]
+            if not values:
+                continue
+            mae = sum(values) / len(values)
+            skill = (
+                "  (baseline)"
+                if name == "records"
+                else f"{(records_mae - mae) / records_mae:+10.1%}"
+            )
+            flagged = prompts.get(name, [])
+            share = f"{sum(flagged)}/{len(flagged)}" if flagged else "-"
+            print(f"  {name:<14} {mae:8.2f}  {skill}  {share}")
+
+        print()
+        print(
+            "MAE is in the product's own units (kg here), not a percentage:\n"
+            "a percentage divides by the actual, and a nearly-empty shelf\n"
+            "would give an enormous error for being wrong by half a kilo."
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "backtest":
@@ -492,6 +655,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_staleness(args)
     if args.command == "estimate":
         return run_estimate(args)
+    if args.command == "score":
+        return run_score(args)
     return run_alerts(args)
 
 

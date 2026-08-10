@@ -120,6 +120,21 @@ def test_records_far_above_the_interval_are_worth_counting():
     assert estimate.drift > 0
 
 
+def test_recorded_arrivals_are_added_back():
+    """The bug step 5 found.
+
+    Deliveries are written down even in a shop that writes down no
+    sales — a sack comes with a bill. Ignoring them made every estimate
+    stale the moment a shelf was refilled, and scored the models worse
+    than assuming nothing had happened at all.
+    """
+    without = _estimate()
+    with_delivery = _estimate(additions=25.0)
+
+    assert without is not None and with_delivery is not None
+    assert with_delivery.estimated == without.estimated + 25.0
+
+
 def test_a_rate_needs_more_than_a_couple_of_sales():
     now = datetime.datetime(2026, 8, 11, 16, 0, tzinfo=UTC)
     two = _sales(now - datetime.timedelta(hours=3), 1, 2)

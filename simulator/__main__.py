@@ -14,6 +14,7 @@ import sys
 
 from simulator.client import DEFAULT_BASE_URL, ApiError, SmartStockClient
 from simulator.config import SimulationConfig
+from simulator.kirana import run_kirana, seed_shop
 from simulator.runner import run_simulation
 from simulator.scenario import seed_world
 
@@ -46,6 +47,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Share of machines given a degrading component (0.0-1.0).",
     )
     parser.add_argument("--quiet", action="store_true", help="Only print the summary.")
+    parser.add_argument(
+        "--kirana", action="store_true",
+        help="Simulate a kirana shop selling loose goods, where a share of "
+             "sales are deliberately never recorded (M11).",
+    )
+    parser.add_argument(
+        "--unrecorded-fraction", type=float, default=0.35,
+        help="Share of kirana sales never written down (default 0.35).",
+    )
+    parser.add_argument(
+        "--count-every-ticks", type=int, default=96,
+        help="How often the shopkeeper counts a shelf properly (default 96).",
+    )
     return parser
 
 
@@ -61,6 +75,51 @@ def config_from_args(args: argparse.Namespace) -> SimulationConfig:
     )
 
 
+def run_kirana_mode(client: SmartStockClient, config, args) -> int:
+    """A shop whose records are wrong on purpose. See simulator/kirana.py."""
+    email, machine_id, shelves = seed_shop(client, config)
+    span = datetime.timedelta(minutes=config.tick_minutes * config.ticks)
+
+    print(f"Tenant   {client.tenant_id}")
+    print(f"Login    {email}")
+    print(f"Shop     1 manual rack, {len(shelves)} loose goods, seed {config.seed}")
+    print(f"Span     {span} of simulated time in {config.ticks} ticks")
+    print(f"Unwritten {args.unrecorded_fraction:.0%} of sales never recorded")
+
+    def report(tick: int, moment: datetime.datetime, stats) -> None:
+        if args.quiet or tick % 96 != 0:
+            return
+        print(
+            f"  tick {tick:>5}  {moment:%Y-%m-%d %H:%M}  "
+            f"sold {stats.sold_units:>8.1f}kg  "
+            f"unwritten {stats.unrecorded_units:>7.1f}kg"
+        )
+
+    stats = run_kirana(
+        client,
+        machine_id,
+        shelves,
+        config,
+        unrecorded_fraction=args.unrecorded_fraction,
+        count_every_ticks=args.count_every_ticks,
+        on_tick=report,
+    )
+
+    print()
+    print(f"Ticks                {stats.ticks}")
+    print(f"Customers served     {stats.customers}")
+    print(f"Sold                 {stats.sold_units:.1f} kg")
+    print(f"Recorded             {stats.recorded_units:.1f} kg")
+    print(f"Never written down   {stats.unrecorded_units:.1f} kg "
+          f"({stats.unrecorded_share:.1%})")
+    print(f"Physical counts      {stats.counts_taken}")
+    print()
+    print("True stock at the end (the answer the estimator must find):")
+    for shelf in stats.shelves:
+        print(f"  {shelf.sku:<14} {shelf.true_units:7.2f} kg")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     config = config_from_args(args)
@@ -74,6 +133,13 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+
+        if args.kirana:
+            try:
+                return run_kirana_mode(client, config, args)
+            except ApiError as error:
+                print(f"Simulation stopped: {error}", file=sys.stderr)
+                return 1
 
         try:
             world = seed_world(client, config)
