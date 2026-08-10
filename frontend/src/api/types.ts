@@ -14,9 +14,33 @@ export interface User {
   created_at: string
 }
 
+// What the tenant operates, answered once at signup. It describes the
+// business; an individual location still carries its own MachineType.
+export type BusinessType =
+  | 'vending_operator'
+  | 'kirana_store'
+  | 'retail_chain'
+  | 'pharmacy'
+  | 'restaurant'
+  | 'warehouse_operator'
+  | 'other'
+
+// Ordered as it should appear in the form, not alphabetically — the
+// list doubles as the question's options, so one edit changes both.
+export const BUSINESS_TYPE_LABEL: Record<BusinessType, string> = {
+  kirana_store: 'Kirana / general store',
+  retail_chain: 'Retail shop or chain',
+  pharmacy: 'Medical shop or pharmacy',
+  restaurant: 'Restaurant or kitchen',
+  vending_operator: 'Vending machines',
+  warehouse_operator: 'Warehouse or distribution',
+  other: 'Something else',
+}
+
 export interface Tenant {
   id: string
   name: string
+  business_type: BusinessType
   created_at: string
   updated_at: string
 }

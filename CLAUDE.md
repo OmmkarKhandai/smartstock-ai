@@ -80,6 +80,12 @@ Backend uses **feature-based organisation**: `backend/app/core/`
 - `storage_positions` supports arbitrary-depth nesting via nullable
   `parent_position_id`. (See ADR-002.)
 - All data scoped by `tenant_id` — strict multi-tenant isolation.
+- `tenants.business_type` records what the tenant *operates* (kirana
+  store, retail chain, pharmacy, restaurant, vending, warehouse, other).
+  Asked at signup and **required with no default** — defaulting it would
+  mean the app answering its own question and shaping itself around a
+  guess. It describes the business; an individual location still carries
+  its own `machines.type`. Admin-changeable via `PATCH /tenants/me`.
 - `transactions` and `sensor_readings` are insert-only (immutable).
 - Records that describe an event carry **both** its event time and its
   write time: `transactions.occurred_at` / `sensor_readings.recorded_at`
@@ -506,7 +512,7 @@ and resolving an alert moved it from open to resolved. See
 ### Test counts
 | Suite | Tests | Needs | Interpreter |
 |---|---|---|---|
-| `backend` | 304 | a real Postgres, by design | WSL |
+| `backend` | 310 | a real Postgres, by design | WSL |
 | `simulator` | 53 | nothing | WSL |
 | `ml` | 86 | nothing | WSL |
 | `vision` | 14 | nothing (a camera only at runtime) | **Windows** |

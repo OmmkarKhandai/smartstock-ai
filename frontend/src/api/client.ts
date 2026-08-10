@@ -1,6 +1,7 @@
 import type {
   Alert,
   AlertStatus,
+  BusinessType,
   Machine,
   MachineType,
   Product,
@@ -128,6 +129,7 @@ export const api = {
   // user is created by an admin through POST /users.
   signup: (body: {
     tenant_name: string
+    business_type: BusinessType
     email: string
     password: string
     full_name?: string | null

@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import { ApiError, api } from '../api/client'
+import { BUSINESS_TYPE_LABEL } from '../api/types'
+import type { BusinessType } from '../api/types'
 import { Button, ErrorNote } from '../components/ui'
 
 type Mode = 'signin' | 'signup'
+
+const BUSINESS_TYPES = Object.keys(BUSINESS_TYPE_LABEL) as BusinessType[]
 
 const FIELD =
   'mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-500'
@@ -18,6 +22,11 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
   const [password, setPassword] = useState('')
   const [tenantName, setTenantName] = useState('')
   const [fullName, setFullName] = useState('')
+
+  // Starts empty, with no option pre-selected. A default would be the
+  // app answering its own question and quietly deciding a pharmacy is a
+  // vending operator, which is the thing this field exists to prevent.
+  const [businessType, setBusinessType] = useState<BusinessType | ''>('')
 
   // Emails are unique per tenant, not globally, so the same address can
   // exist in two tenants. The backend answers 409 in that case and this
@@ -46,6 +55,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
         // details twice.
         await api.signup({
           tenant_name: tenantName,
+          business_type: businessType as BusinessType,
           email,
           password,
           full_name: fullName || null,
@@ -106,12 +116,37 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
 
         {isSignup && (
           <label className="block text-sm">
+            <span className="font-medium text-slate-700">What are you managing?</span>
+            <select
+              required
+              value={businessType}
+              onChange={(e) => setBusinessType(e.target.value as BusinessType)}
+              className={FIELD}
+            >
+              <option value="" disabled>
+                Choose one…
+              </option>
+              {BUSINESS_TYPES.map((value) => (
+                <option key={value} value={value}>
+                  {BUSINESS_TYPE_LABEL[value]}
+                </option>
+              ))}
+            </select>
+            <span className="mt-1 block text-xs text-slate-500">
+              This shapes the words and options you see. An admin can change
+              it later.
+            </span>
+          </label>
+        )}
+
+        {isSignup && (
+          <label className="block text-sm">
             <span className="font-medium text-slate-700">Company or team name</span>
             <input
               required
               value={tenantName}
               onChange={(e) => setTenantName(e.target.value)}
-              placeholder="Acme Vending"
+              placeholder="Sharma General Store"
               className={FIELD}
             />
             <span className="mt-1 block text-xs text-slate-500">
