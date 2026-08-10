@@ -62,10 +62,20 @@ export type MachineType =
   | 'counter'
   | 'cold_storage'
 
+// Whether stock leaving here is recorded by itself or by a person who
+// may forget. Only manual locations get staleness alerts and estimates.
+export type TrackingMode = 'reported' | 'manual'
+
+export const TRACKING_MODE_LABEL: Record<TrackingMode, string> = {
+  reported: 'Reports itself',
+  manual: 'Recorded by hand',
+}
+
 export interface Machine {
   id: string
   site_id: string
   type: MachineType
+  tracking_mode: TrackingMode
   name: string
   config: Record<string, unknown>
   created_at: string

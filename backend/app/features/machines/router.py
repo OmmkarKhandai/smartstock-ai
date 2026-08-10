@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.features.auth.dependencies import get_current_user, require_manager
-from app.features.machines.models import Machine
+from app.features.machines.models import Machine, default_tracking_mode
 from app.features.machines.schemas import MachineCreate, MachineRead, MachineUpdate
 from app.features.sites.models import Site
 from app.features.users.models import User
@@ -53,6 +53,7 @@ def create_machine(
         type=payload.type,
         name=payload.name,
         config=payload.config,
+        tracking_mode=payload.tracking_mode or default_tracking_mode(payload.type),
     )
     db.add(machine)
     db.commit()
@@ -98,6 +99,12 @@ def update_machine(
         machine.name = payload.name
     if payload.config is not None:
         machine.config = payload.config
+    # Changing the type does NOT re-derive the tracking mode. The default
+    # applies to a location nobody has had an opinion about yet; silently
+    # overturning an explicit choice because a label changed would be the
+    # app second-guessing the person who set it.
+    if payload.tracking_mode is not None:
+        machine.tracking_mode = payload.tracking_mode
     db.commit()
     db.refresh(machine)
     return machine

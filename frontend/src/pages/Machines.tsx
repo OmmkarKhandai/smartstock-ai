@@ -1,11 +1,25 @@
 import { useState } from 'react'
 import { ApiError, api } from '../api/client'
-import type { Machine, MachineType, Site, StockRow, StoragePosition } from '../api/types'
+import type {
+  Machine,
+  MachineType,
+  Site,
+  StockRow,
+  StoragePosition,
+  TrackingMode,
+} from '../api/types'
+import { TRACKING_MODE_LABEL } from '../api/types'
 import type { BusinessProfile } from '../businessProfile'
 import { MACHINE_TYPE_LABEL, titleCase } from '../businessProfile'
 import { ApiForm, Select, TextInput, Toolbar } from '../components/form'
 import { Button, Card, Empty, ErrorNote, Loading, Table } from '../components/ui'
 import { useFetch } from '../hooks'
+
+// Mirrors default_tracking_mode() on the server, so the form shows what
+// the server would choose rather than leaving it blank and surprising
+// people afterwards. The server still decides what is stored.
+const defaultTrackingMode = (type: MachineType): TrackingMode =>
+  type === 'vending_machine' || type === 'smart_shelf' ? 'reported' : 'manual'
 
 export function Machines({ profile }: { profile: BusinessProfile }) {
   const machines = useFetch<Machine[]>(() => api.machines(), [])
@@ -24,15 +38,24 @@ export function Machines({ profile }: { profile: BusinessProfile }) {
   // first position by hand afterwards is a step everyone forgets.
   const [positionCode, setPositionCode] = useState(profile.positionPlaceholder)
 
+  // Left unset on create so the server derives it from the type. Editing
+  // an existing one is where a person overrides that.
+  const [trackingMode, setTrackingMode] = useState<TrackingMode>('manual')
+
   const typeOptions = profile.unitTypes.map((value) => ({
     value,
     label: MACHINE_TYPE_LABEL[value],
   }))
 
+  const trackingOptions = (Object.keys(TRACKING_MODE_LABEL) as TrackingMode[]).map(
+    (value) => ({ value, label: TRACKING_MODE_LABEL[value] }),
+  )
+
   function startAdd() {
     setName('')
     setSiteId(sites.data?.[0]?.id ?? '')
     setType(profile.unitTypes[0])
+    setTrackingMode(defaultTrackingMode(profile.unitTypes[0]))
     setPositionCode(profile.positionPlaceholder)
     setEditing(null)
     setAdding((open) => !open)
@@ -46,7 +69,12 @@ export function Machines({ profile }: { profile: BusinessProfile }) {
   }
 
   async function createMachineWithPosition() {
-    const machine = await api.createMachine({ site_id: siteId, type, name })
+    const machine = await api.createMachine({
+      site_id: siteId,
+      type,
+      name,
+      tracking_mode: trackingMode,
+    })
     if (positionCode.trim()) {
       await api.createPosition({ machine_id: machine.id, code: positionCode.trim() })
     }
@@ -108,7 +136,10 @@ export function Machines({ profile }: { profile: BusinessProfile }) {
             <Select
               label="Type"
               value={type}
-              onChange={setType}
+              onChange={(next) => {
+                setType(next)
+                setTrackingMode(defaultTrackingMode(next))
+              }}
               options={typeOptions}
             />
             <TextInput
@@ -124,7 +155,13 @@ export function Machines({ profile }: { profile: BusinessProfile }) {
       {editing && (
         <Card title={`Editing ${editing.name}`}>
           <ApiForm
-            onSubmit={() => api.updateMachine(editing.id, { name, site_id: siteId })}
+            onSubmit={() =>
+              api.updateMachine(editing.id, {
+                name,
+                site_id: siteId,
+                tracking_mode: trackingMode,
+              })
+            }
             onDone={done}
             onCancel={() => setEditing(null)}
           >
@@ -134,6 +171,12 @@ export function Machines({ profile }: { profile: BusinessProfile }) {
               value={siteId}
               onChange={setSiteId}
               options={(sites.data ?? []).map((s) => ({ value: s.id, label: s.name }))}
+            />
+            <Select
+              label="How stock leaving here is recorded"
+              value={trackingMode}
+              onChange={setTrackingMode}
+              options={trackingOptions}
             />
           </ApiForm>
         </Card>
@@ -164,6 +207,11 @@ export function Machines({ profile }: { profile: BusinessProfile }) {
                 <td className="px-3 py-2 font-medium">{machine.name}</td>
                 <td className="px-3 py-2 text-slate-600">
                   {MACHINE_TYPE_LABEL[machine.type]}
+                  {machine.tracking_mode === 'manual' && (
+                    <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
+                      by hand
+                    </span>
+                  )}
                 </td>
                 <td className="px-3 py-2 text-slate-600">
                   {siteName.get(machine.site_id) ?? '—'}
@@ -185,6 +233,7 @@ export function Machines({ profile }: { profile: BusinessProfile }) {
                         setAdding(false)
                         setName(machine.name)
                         setSiteId(machine.site_id)
+                        setTrackingMode(machine.tracking_mode)
                       }}
                     >
                       Edit

@@ -31,6 +31,91 @@ def test_every_machine_type_can_be_created(client, make_tenant):
         assert response.json()["type"] == kind
 
 
+def test_tracking_mode_defaults_from_the_type(client, make_tenant):
+    """A vending machine reports itself; a counter relies on a person."""
+    tenant = make_tenant(business_type="kirana_store")
+    site_id = _create_site(client, tenant["headers"])
+
+    def created(kind: str) -> str:
+        return client.post(
+            "/machines",
+            json={"site_id": site_id, "type": kind, "name": f"unit-{kind}"},
+            headers=tenant["headers"],
+        ).json()["tracking_mode"]
+
+    assert created("vending_machine") == "reported"
+    assert created("smart_shelf") == "reported"
+    assert created("counter") == "manual"
+    assert created("store_section") == "manual"
+    assert created("cold_storage") == "manual"
+    assert created("warehouse") == "manual"
+
+
+def test_tracking_mode_can_be_set_explicitly(client, make_tenant):
+    """One shop can have both, so the default has to be overridable."""
+    tenant = make_tenant(business_type="kirana_store")
+    site_id = _create_site(client, tenant["headers"])
+
+    created = client.post(
+        "/machines",
+        json={
+            "site_id": site_id,
+            "type": "cold_storage",
+            "name": "Smart fridge",
+            "tracking_mode": "reported",
+        },
+        headers=tenant["headers"],
+    )
+
+    assert created.status_code == 201
+    assert created.json()["tracking_mode"] == "reported"
+
+
+def test_changing_the_type_does_not_overturn_the_tracking_mode(client, make_tenant):
+    """An explicit choice outranks the default that would now apply."""
+    tenant = make_tenant()
+    site_id = _create_site(client, tenant["headers"])
+    machine = client.post(
+        "/machines",
+        json={
+            "site_id": site_id,
+            "type": "counter",
+            "name": "Till",
+            "tracking_mode": "reported",
+        },
+        headers=tenant["headers"],
+    ).json()
+
+    updated = client.patch(
+        f"/machines/{machine['id']}",
+        json={"type": "store_section"},
+        headers=tenant["headers"],
+    )
+
+    assert updated.status_code == 200
+    assert updated.json()["type"] == "store_section"
+    assert updated.json()["tracking_mode"] == "reported"
+
+
+def test_tracking_mode_can_be_changed(client, make_tenant):
+    tenant = make_tenant()
+    site_id = _create_site(client, tenant["headers"])
+    machine = client.post(
+        "/machines",
+        json={"site_id": site_id, "type": "vending_machine", "name": "VM-09"},
+        headers=tenant["headers"],
+    ).json()
+
+    updated = client.patch(
+        f"/machines/{machine['id']}",
+        json={"tracking_mode": "manual"},
+        headers=tenant["headers"],
+    )
+
+    assert updated.status_code == 200
+    assert updated.json()["tracking_mode"] == "manual"
+
+
 def test_unknown_machine_type_is_rejected(client, make_tenant):
     tenant = make_tenant()
     site_id = _create_site(client, tenant["headers"])

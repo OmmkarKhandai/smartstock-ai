@@ -12,6 +12,7 @@ import type {
   StoragePosition,
   Supplier,
   Tenant,
+  TrackingMode,
   Transaction,
   UnitOfMeasure,
   User,
@@ -157,9 +158,16 @@ export const api = {
 
   // --- machines ---
   machines: () => request<Machine[]>('/machines'),
-  createMachine: (body: { site_id: string; type: MachineType; name: string }) =>
-    request<Machine>('/machines', { method: 'POST', body: JSON.stringify(body) }),
-  updateMachine: (id: string, body: { name?: string; site_id?: string }) =>
+  createMachine: (body: {
+    site_id: string
+    type: MachineType
+    name: string
+    tracking_mode?: TrackingMode
+  }) => request<Machine>('/machines', { method: 'POST', body: JSON.stringify(body) }),
+  updateMachine: (
+    id: string,
+    body: { name?: string; site_id?: string; tracking_mode?: TrackingMode },
+  ) =>
     request<Machine>(`/machines/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),

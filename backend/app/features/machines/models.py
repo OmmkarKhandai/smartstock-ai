@@ -42,6 +42,61 @@ class MachineType(str, enum.Enum):
     COLD_STORAGE = "cold_storage"
 
 
+class TrackingMode(str, enum.Enum):
+    """Whether stock leaving here gets recorded by itself.
+
+    REPORTED — something posts every event without being asked. A vending
+    machine registers each dispense; the simulator does the same through
+    the API. What the ledger says is what happened.
+
+    MANUAL — a person records it, and will forget. A shopkeeper serves
+    forty customers in an hour and writes down the big ones. The ledger
+    drifts *above* reality, and the drift is invisible: nothing is
+    missing from the data, the data is just incomplete.
+
+    This is stored per location and not derived from `type`, because one
+    shop can have both — a smart fridge that reports and a counter that
+    does not. It is defaulted from the tenant's business type at
+    creation, which is a starting guess, not a rule.
+
+    Only MANUAL locations get staleness alerts and stock estimates. A
+    REPORTED location that goes quiet is a broken device, which is M7's
+    job, not this one's.
+    """
+
+    REPORTED = "reported"
+    MANUAL = "manual"
+
+
+# The kinds that report by construction: a dispense is an electrical
+# event the machine already knows about. Everything else — an aisle, a
+# counter, a fridge, a godown — empties when a person takes something
+# off it, and is recorded only if that person says so.
+_SELF_REPORTING_TYPES = frozenset(
+    {MachineType.VENDING_MACHINE, MachineType.SMART_SHELF}
+)
+
+
+def default_tracking_mode(machine_type: MachineType) -> TrackingMode:
+    """The starting guess for a new location.
+
+    Taken from the machine type rather than the tenant's business type,
+    which is a deliberate narrowing of the original plan. Business type
+    is the weaker signal: a vending operator's godown is still restocked
+    by hand, and a kirana shop that installs a vending machine gets a
+    location that genuinely does report itself. The type says which of
+    those this is; the business type only says which is more likely.
+
+    It is a default, not a rule — the column is editable precisely
+    because the guess will sometimes be wrong.
+    """
+    return (
+        TrackingMode.REPORTED
+        if machine_type in _SELF_REPORTING_TYPES
+        else TrackingMode.MANUAL
+    )
+
+
 class Machine(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     __tablename__ = "machines"
 
@@ -53,6 +108,11 @@ class Machine(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(nullable=False)
     config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    tracking_mode: Mapped[TrackingMode] = mapped_column(
+        Enum(TrackingMode, name="tracking_mode"),
+        nullable=False,
+        default=TrackingMode.REPORTED,
+    )
 
 
 class StoragePosition(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
