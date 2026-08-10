@@ -30,7 +30,7 @@ def signup(
     existing admin — every later user is created by an admin through
     POST /users.
     """
-    tenant = Tenant(name=payload.tenant_name)
+    tenant = Tenant(name=payload.tenant_name, business_type=payload.business_type)
     db.add(tenant)
     # flush sends the INSERT so the database assigns tenant.id, without
     # committing — if the user INSERT below fails, both roll back together.

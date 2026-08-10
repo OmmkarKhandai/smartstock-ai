@@ -4,6 +4,7 @@ import uuid
 
 SIGNUP = {
     "tenant_name": "Acme Vending",
+    "business_type": "vending_operator",
     "email": "admin@example.com",
     "password": "supersecret123",
     "full_name": "Ada Admin",
@@ -12,6 +13,41 @@ SIGNUP = {
 
 def signup(client, **overrides):
     return client.post("/auth/signup", json={**SIGNUP, **overrides})
+
+
+def test_signup_requires_a_business_type(client):
+    """Not defaulted on purpose: guessing it would shape the whole app
+    around an answer nobody gave."""
+    payload = {k: v for k, v in SIGNUP.items() if k != "business_type"}
+
+    response = client.post("/auth/signup", json=payload)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "business_type"]
+
+
+def test_signup_rejects_an_unknown_business_type(client):
+    assert signup(client, business_type="spaceship").status_code == 422
+
+
+def test_signup_accepts_every_offered_business_type(client):
+    """Each option in the list has to actually work — a value the form
+    offers and the API rejects is worse than not offering it."""
+    for index, kind in enumerate(
+        [
+            "vending_operator",
+            "kirana_store",
+            "retail_chain",
+            "pharmacy",
+            "restaurant",
+            "warehouse_operator",
+            "other",
+        ]
+    ):
+        response = signup(
+            client, business_type=kind, email=f"owner-{index}@example.com"
+        )
+        assert response.status_code == 201, response.text
 
 
 def test_signup_creates_tenant_and_admin(client):

@@ -4,6 +4,7 @@ import uuid
 
 from pydantic import BaseModel, EmailStr, Field
 
+from app.features.tenants.models import BusinessType
 from app.features.users.schemas import UserRead
 
 # bcrypt ignores anything past 72 bytes, so accepting longer passwords
@@ -15,6 +16,12 @@ class SignupRequest(BaseModel):
     """Creates a brand-new tenant and its first admin in one step."""
 
     tenant_name: str = Field(min_length=1)
+    # Required, and deliberately not defaulted. A default would mean
+    # guessing every account is a vending operator and silently shaping
+    # the whole app around that guess — the exact thing this field is
+    # here to stop. OTHER is the escape hatch for anyone who does not
+    # see themselves in the list.
+    business_type: BusinessType
     email: EmailStr
     password: str = _PASSWORD
     full_name: str | None = None

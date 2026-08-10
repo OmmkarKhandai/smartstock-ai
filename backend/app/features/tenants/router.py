@@ -46,6 +46,8 @@ def update_own_tenant(
     tenant = _get_own_tenant(db, user)
     if payload.name is not None:
         tenant.name = payload.name
+    if payload.business_type is not None:
+        tenant.business_type = payload.business_type
     db.commit()
     db.refresh(tenant)
     return tenant

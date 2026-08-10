@@ -58,11 +58,16 @@ def make_tenant(client):
     `login_as` callable for adding extra users in other roles.
     """
 
-    def factory(name: str = "Acme Vending", password: str = "supersecret123") -> dict:
+    def factory(
+        name: str = "Acme Vending",
+        password: str = "supersecret123",
+        business_type: str = "vending_operator",
+    ) -> dict:
         signup = client.post(
             "/auth/signup",
             json={
                 "tenant_name": name,
+                "business_type": business_type,
                 "email": _unique_email("admin"),
                 "password": password,
                 "full_name": "Ada Admin",

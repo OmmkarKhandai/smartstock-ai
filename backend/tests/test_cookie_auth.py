@@ -4,6 +4,7 @@ from app.core.config import settings
 
 SIGNUP = {
     "tenant_name": "Cookie Co",
+    "business_type": "kirana_store",
     "email": "cookie@example.com",
     "password": "supersecret123",
 }

@@ -89,12 +89,19 @@ class SmartStockClient:
         except httpx.HTTPError:
             return False
 
-    def signup(self, tenant_name: str, email: str, password: str) -> None:
+    def signup(
+        self,
+        tenant_name: str,
+        email: str,
+        password: str,
+        business_type: str = "vending_operator",
+    ) -> None:
         body = self._request(
             "POST",
             "/auth/signup",
             json={
                 "tenant_name": tenant_name,
+                "business_type": business_type,
                 "email": email,
                 "password": password,
                 "full_name": "Simulator",
