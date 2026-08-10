@@ -123,7 +123,7 @@ class StockCheckCreate(BaseModel):
     storage_position_id: uuid.UUID
     product_id: uuid.UUID
     source: StockCheckSource
-    counted_units: int = Field(ge=0)
+    counted_units: Quantity = Field(ge=0)
     # A detector's certainty. Left out by a human, who does not report
     # a probability.
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -139,9 +139,9 @@ class StockCheckRead(BaseModel):
     storage_position_id: uuid.UUID
     product_id: uuid.UUID
     source: StockCheckSource
-    counted_units: int
-    expected_units: int
-    discrepancy: int
+    counted_units: Quantity
+    expected_units: Quantity
+    discrepancy: Quantity
     confidence: float | None
     checked_at: datetime.datetime
     created_at: datetime.datetime

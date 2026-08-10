@@ -175,6 +175,36 @@ def test_unmet_demand_can_be_fractional(client, depot):
     assert json.loads(response.text, parse_float=Decimal)["units"] == Decimal("2.5")
 
 
+def test_a_physical_count_can_be_fractional(client, depot):
+    """Counting a sack gives 12.4 kg. An integer column would make the
+    observation itself a lie before anything compared against it."""
+    depot["transact"]("restock", 15, depot["shelf"])
+
+    check = client.post(
+        "/stock-checks",
+        json={
+            "machine_id": depot["machine_id"],
+            "storage_position_id": depot["shelf"],
+            "product_id": depot["product_id"],
+            "source": "manual",
+            "counted_units": 12.4,
+        },
+        headers=depot["headers"],
+    )
+
+    assert check.status_code == 201
+    body = json.loads(check.text, parse_float=Decimal)
+    assert body["counted_units"] == Decimal("12.4")
+    assert body["expected_units"] == Decimal("15")
+    assert body["discrepancy"] == Decimal("-2.6")
+
+    # And it raised a discrepancy alert phrased for a person.
+    alerts = client.get(
+        "/alerts", params={"status": "open"}, headers=depot["headers"]
+    ).json()
+    assert any("2.6 units missing" in a["message"] for a in alerts)
+
+
 def test_products_default_to_countable_items(client, depot):
     """Every product that predates this field was a countable item."""
     product = client.post(

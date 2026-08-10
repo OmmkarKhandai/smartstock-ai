@@ -1,9 +1,15 @@
 import { useState } from 'react'
 import { ApiError, api } from '../api/client'
-import type { Product } from '../api/types'
-import { ApiForm, TextInput, Toolbar } from '../components/form'
+import type { Product, UnitOfMeasure } from '../api/types'
+import { UNIT_LABEL } from '../api/types'
+import { ApiForm, Checkbox, Select, TextInput, Toolbar } from '../components/form'
 import { Button, Card, Empty, ErrorNote, Loading, Table } from '../components/ui'
 import { useFetch } from '../hooks'
+
+const UNIT_OPTIONS = (Object.keys(UNIT_LABEL) as UnitOfMeasure[]).map((value) => ({
+  value,
+  label: UNIT_LABEL[value],
+}))
 
 export function Catalogue() {
   const products = useFetch<Product[]>(() => api.products(), [])
@@ -14,11 +20,15 @@ export function Catalogue() {
   const [sku, setSku] = useState('')
   const [name, setName] = useState('')
   const [barcode, setBarcode] = useState('')
+  const [unit, setUnit] = useState<UnitOfMeasure>('each')
+  const [soldLoose, setSoldLoose] = useState(false)
 
   function startAdd() {
     setSku('')
     setName('')
     setBarcode('')
+    setUnit('each')
+    setSoldLoose(false)
     setEditing(null)
     setAdding((open) => !open)
   }
@@ -29,6 +39,8 @@ export function Catalogue() {
     setSku(product.sku)
     setName(product.name)
     setBarcode(product.barcode ?? '')
+    setUnit(product.unit)
+    setSoldLoose(product.sold_loose)
   }
 
   function done() {
@@ -59,6 +71,13 @@ export function Catalogue() {
         onChange={setBarcode}
         placeholder="EAN / UPC"
       />
+      <Select label="Sold by" value={unit} onChange={setUnit} options={UNIT_OPTIONS} />
+      <Checkbox
+        label="Sold loose"
+        hint="Scooped or poured out, so the amount is never exact — rice from a sack, oil from a tin. A sealed 1 kg packet is not loose."
+        checked={soldLoose}
+        onChange={setSoldLoose}
+      />
     </>
   )
 
@@ -70,7 +89,13 @@ export function Catalogue() {
             // Empty string means "no barcode", not an empty barcode —
             // the column is nullable and unique per tenant, so sending
             // "" would make a second blank product collide.
-            api.createProduct({ sku, name, barcode: barcode || null })
+            api.createProduct({
+              sku,
+              name,
+              barcode: barcode || null,
+              unit,
+              sold_loose: soldLoose,
+            })
           }
           onDone={done}
           submitLabel="Create product"
@@ -87,6 +112,8 @@ export function Catalogue() {
                 sku,
                 name,
                 barcode: barcode || null,
+                unit,
+                sold_loose: soldLoose,
               })
             }
             onDone={done}
@@ -107,11 +134,19 @@ export function Catalogue() {
         ) : (products.data ?? []).length === 0 ? (
           <Empty>No products yet.</Empty>
         ) : (
-          <Table head={['SKU', 'Name', 'Barcode', '']}>
+          <Table head={['SKU', 'Name', 'Sold by', 'Barcode', '']}>
             {(products.data ?? []).map((product) => (
               <tr key={product.id}>
                 <td className="px-3 py-2 font-mono text-xs">{product.sku}</td>
                 <td className="px-3 py-2 font-medium">{product.name}</td>
+                <td className="px-3 py-2 text-slate-600">
+                  {product.unit === 'each' ? 'Each' : UNIT_LABEL[product.unit]}
+                  {product.sold_loose && (
+                    <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">
+                      loose
+                    </span>
+                  )}
+                </td>
                 <td className="px-3 py-2 font-mono text-xs text-slate-500">
                   {product.barcode ?? '—'}
                 </td>

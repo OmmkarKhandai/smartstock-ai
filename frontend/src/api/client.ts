@@ -13,6 +13,7 @@ import type {
   Supplier,
   Tenant,
   Transaction,
+  UnitOfMeasure,
   User,
 } from './types'
 
@@ -179,11 +180,22 @@ export const api = {
 
   // --- products ---
   products: () => request<Product[]>('/products'),
-  createProduct: (body: { sku: string; name: string; barcode?: string | null }) =>
-    request<Product>('/products', { method: 'POST', body: JSON.stringify(body) }),
+  createProduct: (body: {
+    sku: string
+    name: string
+    barcode?: string | null
+    unit?: UnitOfMeasure
+    sold_loose?: boolean
+  }) => request<Product>('/products', { method: 'POST', body: JSON.stringify(body) }),
   updateProduct: (
     id: string,
-    body: { sku?: string; name?: string; barcode?: string | null },
+    body: {
+      sku?: string
+      name?: string
+      barcode?: string | null
+      unit?: UnitOfMeasure
+      sold_loose?: boolean
+    },
   ) =>
     request<Product>(`/products/${id}`, {
       method: 'PATCH',

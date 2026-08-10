@@ -19,15 +19,17 @@ disagreeing with it later is a new observation, not an edit.
 """
 
 import datetime
+import decimal
 import enum
 import uuid
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Integer, Numeric
+from sqlalchemy import CheckConstraint, Enum, ForeignKey, Numeric
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.core.mixins import CreatedAtMixin, TenantScopedMixin, UUIDPrimaryKeyMixin
+from app.features.inventory.models import QUANTITY
 
 
 class StockCheckSource(str, enum.Enum):
@@ -58,17 +60,20 @@ class StockCheck(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
     source: Mapped[StockCheckSource] = mapped_column(
         Enum(StockCheckSource, name="stock_check_source"), nullable=False
     )
-    counted_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Decimal for the same reason stock is: counting a sack of rice gives
+    # 12.4 kg, and an integer column would make the count itself a lie
+    # before it was ever compared with anything.
+    counted_units: Mapped[decimal.Decimal] = mapped_column(QUANTITY, nullable=False)
     # What the system believed at the moment of the check. Stored rather
     # than recomputed, because stock moves and a check is only meaningful
     # against the number it was actually compared with.
-    expected_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    expected_units: Mapped[decimal.Decimal] = mapped_column(QUANTITY, nullable=False)
     # A detector's own certainty. Null for a human count — a person does
     # not report a probability.
     confidence: Mapped[float | None] = mapped_column(Numeric, nullable=True)
     checked_at: Mapped[datetime.datetime] = mapped_column(nullable=False, index=True)
 
     @property
-    def discrepancy(self) -> int:
+    def discrepancy(self) -> decimal.Decimal:
         """Counted minus expected. Negative means stock is missing."""
         return self.counted_units - self.expected_units

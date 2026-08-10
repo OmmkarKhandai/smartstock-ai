@@ -71,11 +71,34 @@ export interface Machine {
   created_at: string
 }
 
+// What a quantity of a product counts. `sold_loose` is a different
+// question: whether stock leaves in amounts nobody measures exactly —
+// rice from a sack, oil from a tin. Those are the ones that drift.
+export type UnitOfMeasure = 'each' | 'kg' | 'g' | 'litre' | 'ml'
+
+export const UNIT_LABEL: Record<UnitOfMeasure, string> = {
+  each: 'Each (countable items)',
+  kg: 'Kilograms',
+  g: 'Grams',
+  litre: 'Litres',
+  ml: 'Millilitres',
+}
+
+export const UNIT_SHORT: Record<UnitOfMeasure, string> = {
+  each: '',
+  kg: 'kg',
+  g: 'g',
+  litre: 'L',
+  ml: 'ml',
+}
+
 export interface Product {
   id: string
   sku: string
   name: string
   barcode: string | null
+  unit: UnitOfMeasure
+  sold_loose: boolean
 }
 
 export interface StockRow {

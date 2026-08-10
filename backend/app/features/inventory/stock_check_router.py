@@ -6,12 +6,14 @@ changes stock — see the model docstring for why.
 """
 
 import datetime
+import decimal
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.quantity import ZERO, format_quantity
 from app.features.alerts.models import Alert, AlertSeverity, AlertStatus
 from app.features.auth.dependencies import get_current_user
 from app.features.inventory.models import Stock
@@ -33,22 +35,30 @@ DISCREPANCY_ALERT_TYPE = "stock_discrepancy"
 # floor and a share of expected must be exceeded, so neither a small
 # absolute miss nor a large relative miss on a nearly-empty position
 # raises an alert on its own.
-MIN_ABSOLUTE_DISCREPANCY = 2
-MIN_RELATIVE_DISCREPANCY = 0.10
-CRITICAL_RELATIVE_DISCREPANCY = 0.30
+#
+# Decimal, not float, so the comparison never mixes the two: a shelf of
+# 12.4 kg is compared against thresholds in the same arithmetic the
+# quantity itself uses.
+MIN_ABSOLUTE_DISCREPANCY = decimal.Decimal("2")
+MIN_RELATIVE_DISCREPANCY = decimal.Decimal("0.10")
+CRITICAL_RELATIVE_DISCREPANCY = decimal.Decimal("0.30")
 
 
-def _is_significant(discrepancy: int, expected: int) -> bool:
+def _is_significant(
+    discrepancy: decimal.Decimal, expected: decimal.Decimal
+) -> bool:
     if abs(discrepancy) < MIN_ABSOLUTE_DISCREPANCY:
         return False
-    if expected == 0:
+    if expected == ZERO:
         # Nothing expected but something counted: any real count matters.
         return True
     return abs(discrepancy) / expected >= MIN_RELATIVE_DISCREPANCY
 
 
-def _severity(discrepancy: int, expected: int) -> AlertSeverity:
-    if expected == 0:
+def _severity(
+    discrepancy: decimal.Decimal, expected: decimal.Decimal
+) -> AlertSeverity:
+    if expected == ZERO:
         return AlertSeverity.WARNING
     share = abs(discrepancy) / expected
     return (
@@ -87,16 +97,16 @@ def create_stock_check(
     )
 
     # Summed across batches: a camera sees units on a shelf, not lots.
-    expected = (
-        sum(
+    expected = sum(
+        (
             row.quantity
             for row in db.query(Stock).filter(
                 Stock.tenant_id == user.tenant_id,
                 Stock.storage_position_id == payload.storage_position_id,
                 Stock.product_id == payload.product_id,
             )
-        )
-        or 0
+        ),
+        ZERO,
     )
 
     check = StockCheck(
@@ -115,7 +125,7 @@ def create_stock_check(
 
     discrepancy = payload.counted_units - expected
     if _is_significant(discrepancy, expected):
-        direction = "missing" if discrepancy < 0 else "unexpected extra"
+        direction = "missing" if discrepancy < ZERO else "unexpected extra"
         db.add(
             Alert(
                 tenant_id=user.tenant_id,
@@ -123,9 +133,10 @@ def create_stock_check(
                 alert_type=DISCREPANCY_ALERT_TYPE,
                 severity=_severity(discrepancy, expected),
                 message=(
-                    f"{machine.name}: {abs(discrepancy)} units {direction} — "
-                    f"{payload.source.value} count says {payload.counted_units}, "
-                    f"records say {expected}"
+                    f"{machine.name}: {format_quantity(abs(discrepancy))} units "
+                    f"{direction} — {payload.source.value} count says "
+                    f"{format_quantity(payload.counted_units)}, "
+                    f"records say {format_quantity(expected)}"
                 ),
                 status=AlertStatus.OPEN,
             )
