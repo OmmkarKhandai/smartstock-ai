@@ -15,6 +15,7 @@ moves that have no human operator.
 """
 
 import datetime
+import decimal
 import enum
 import uuid
 
@@ -22,7 +23,7 @@ from sqlalchemy import (
     CheckConstraint,
     Enum,
     ForeignKey,
-    Integer,
+    Numeric,
     UniqueConstraint,
     func,
 )
@@ -31,6 +32,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.core.mixins import CreatedAtMixin, TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
+from app.core.quantity import DECIMAL_PLACES, MAX_DIGITS
+
+# Numeric, not Integer: a shop sells 1.5 kg of dal. Numeric is exact
+# decimal arithmetic in Postgres — unlike float8, which cannot hold 0.1
+# and would let a stock level drift away from the sum of its own
+# transactions. See app/core/quantity.py.
+QUANTITY = Numeric(MAX_DIGITS, DECIMAL_PLACES)
 
 
 class TransactionType(str, enum.Enum):
@@ -80,7 +88,9 @@ class Stock(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     batch_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("batches.id"), nullable=True, index=True
     )
-    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    quantity: Mapped[decimal.Decimal] = mapped_column(
+        QUANTITY, nullable=False, default=decimal.Decimal(0)
+    )
 
 
 class Transaction(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
@@ -118,7 +128,7 @@ class Transaction(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
     type: Mapped[TransactionType] = mapped_column(
         Enum(TransactionType, name="transaction_type"), nullable=False
     )
-    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    quantity: Mapped[decimal.Decimal] = mapped_column(QUANTITY, nullable=False)
 
 
 class StockMovement(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
@@ -147,7 +157,7 @@ class StockMovement(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("products.id"), nullable=False, index=True
     )
-    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    quantity: Mapped[decimal.Decimal] = mapped_column(QUANTITY, nullable=False)
     moved_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True
     )
@@ -185,7 +195,7 @@ class UnmetDemand(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("products.id"), nullable=False, index=True
     )
-    units: Mapped[int] = mapped_column(Integer, nullable=False)
+    units: Mapped[decimal.Decimal] = mapped_column(QUANTITY, nullable=False)
     occurred_at: Mapped[datetime.datetime] = mapped_column(
         nullable=False, server_default=func.now(), index=True
     )

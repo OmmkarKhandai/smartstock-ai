@@ -18,12 +18,14 @@ cannot describe it.
 """
 
 import datetime
+import decimal
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.quantity import ZERO, format_quantity
 from app.features.auth.dependencies import get_current_user
 from app.features.inventory.models import Stock, StockMovement
 from app.features.inventory.schemas import StockMovementCreate, StockMovementRead
@@ -72,13 +74,13 @@ def create_stock_movement(
     available_rows = rows_in_fefo_order(
         db, user.tenant_id, source.id, payload.product_id
     )
-    available = sum(row.quantity for row in available_rows)
+    available = sum((row.quantity for row in available_rows), ZERO)
     if available < payload.quantity:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                f"insufficient stock: {available} available at the source "
-                f"position, {payload.quantity} requested"
+                f"insufficient stock: {format_quantity(available)} available at "
+                f"the source position, {format_quantity(payload.quantity)} requested"
             ),
         )
 
@@ -113,18 +115,19 @@ def _transfer(
     *,
     source_rows: list[Stock],
     destination: StoragePosition,
-    quantity: int,
+    quantity: decimal.Decimal,
     product_id: uuid.UUID,
 ) -> None:
     """Take `quantity` from the source rows in order, adding it opposite.
 
     Walks the already-FEFO-ordered rows, draining each before touching
     the next, so a move of 8 across batches of 6 and 4 takes all 6 of
-    the earliest and 2 of the next.
+    the earliest and 2 of the next. The same walk moves 2.5 kg across
+    sacks of 1.75 and 3.
     """
     remaining = quantity
     for row in source_rows:
-        if remaining == 0:
+        if remaining == ZERO:
             break
         taken = min(row.quantity, remaining)
         apply_delta(row, -taken)

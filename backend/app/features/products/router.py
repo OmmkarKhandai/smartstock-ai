@@ -81,6 +81,8 @@ def create_product(
         sku=payload.sku,
         name=payload.name,
         barcode=payload.barcode,
+        unit=payload.unit,
+        sold_loose=payload.sold_loose,
     )
     db.add(product)
     db.commit()
@@ -133,6 +135,10 @@ def update_product(
     # as None. model_fields_set distinguishes them.
     if "barcode" in payload.model_fields_set:
         product.barcode = payload.barcode
+    if payload.unit is not None:
+        product.unit = payload.unit
+    if payload.sold_loose is not None:
+        product.sold_loose = payload.sold_loose
 
     db.commit()
     db.refresh(product)

@@ -104,6 +104,13 @@ Backend uses **feature-based organisation**: `backend/app/core/`
 - `products` has both `sku` (tenant's internal code) and `barcode`
   (nullable EAN/UPC), unique per `(tenant_id, barcode)`.
 - `batches` table holds expiry/lot data; `stock` references `batch_id`.
+- **Quantities are `NUMERIC(12, 3)` / `Decimal`, never float** (ADR-003).
+  A kirana shop sells 1.5 kg of dal. Float cannot hold 0.1, so ten such
+  sales from 1 kg would leave 1.4e-16 behind and break the M4 invariant.
+  `app/core/quantity.py` is the single definition, including why they
+  cross the API as JSON *numbers* and not Pydantic's default strings.
+  `products.unit` says what the number counts; `products.sold_loose`
+  says whether it leaves in amounts nobody measures exactly.
 - `suppliers` and `purchase_orders` arrived in M8, with
   `purchase_order_lines` as its own table — an order has a variable
   number of lines, same rule as storage_positions.
@@ -115,7 +122,13 @@ See `docs/adr/` for the full reasoning behind these rules.
 ## Milestones
 `M1` skeleton · `M2` data layer · `M3` auth+RBAC · `M4` inventory engine ·
 `M5` simulator · `M6` demand forecasting · `M7` predictive maintenance ·
-`M8` procurement + computer vision · `M9` frontend · `M10` production
+`M8` procurement + computer vision · `M9` frontend · `M10` production ·
+`M11` manual shops (weights · tracking mode · staleness · estimation)
+
+**M11 step 1 (weights and units) is done.** See ADR-003. Quantities are
+decimal, products carry a unit and a sold-loose flag. Steps 2–5
+(tracking mode, staleness alerts, the stock estimator, and proving it
+against simulator ground truth) are not started.
 
 **Do not add features or dependencies beyond the current milestone.**
 
@@ -522,7 +535,7 @@ and resolving an alert moved it from open to resolved. See
 ### Test counts
 | Suite | Tests | Needs | Interpreter |
 |---|---|---|---|
-| `backend` | 312 | a real Postgres, by design | WSL |
+| `backend` | 323 | a real Postgres, by design | WSL |
 | `simulator` | 53 | nothing | WSL |
 | `ml` | 86 | nothing | WSL |
 | `vision` | 14 | nothing (a camera only at runtime) | **Windows** |

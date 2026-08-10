@@ -14,12 +14,14 @@ positive numbers with a separate direction — a sum only reconstructs
 the level if the signs are already right.
 """
 
+import decimal
 import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.quantity import ZERO, format_quantity
 from app.features.inventory.models import Stock, TransactionType
 from app.features.machines.models import Machine, StoragePosition
 from app.features.products.models import Batch, Product
@@ -33,19 +35,21 @@ _SIGN_RULES: dict[TransactionType, str] = {
 }
 
 
-def assert_quantity_sign(transaction_type: TransactionType, quantity: int) -> None:
+def assert_quantity_sign(
+    transaction_type: TransactionType, quantity: decimal.Decimal
+) -> None:
     rule = _SIGN_RULES[transaction_type]
     ok = {
-        "positive": quantity > 0,
-        "negative": quantity < 0,
-        "non-zero": quantity != 0,
+        "positive": quantity > ZERO,
+        "negative": quantity < ZERO,
+        "non-zero": quantity != ZERO,
     }[rule]
     if not ok:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 f"a {transaction_type.value} must have a {rule} quantity "
-                f"(got {quantity})"
+                f"(got {format_quantity(quantity)})"
             ),
         )
 
@@ -186,7 +190,7 @@ def get_or_create_stock_row(
         storage_position_id=position_id,
         product_id=product_id,
         batch_id=batch_id,
-        quantity=0,
+        quantity=ZERO,
     )
     try:
         with db.begin_nested():
@@ -201,15 +205,15 @@ def get_or_create_stock_row(
     return row
 
 
-def apply_delta(stock: Stock, delta: int) -> Stock:
+def apply_delta(stock: Stock, delta: decimal.Decimal) -> Stock:
     """Move a stock level by `delta`, refusing to go below zero."""
     new_quantity = stock.quantity + delta
-    if new_quantity < 0:
+    if new_quantity < ZERO:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                f"insufficient stock: {stock.quantity} available, "
-                f"{abs(delta)} requested"
+                f"insufficient stock: {format_quantity(stock.quantity)} available, "
+                f"{format_quantity(abs(delta))} requested"
             ),
         )
     stock.quantity = new_quantity
@@ -238,7 +242,7 @@ def rows_in_fefo_order(
             Stock.tenant_id == tenant_id,
             Stock.storage_position_id == position_id,
             Stock.product_id == product_id,
-            Stock.quantity > 0,
+            Stock.quantity > ZERO,
         )
         .order_by(
             Batch.expiry_date.asc().nullslast(),

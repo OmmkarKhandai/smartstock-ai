@@ -5,6 +5,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.quantity import Quantity
 from app.features.inventory.models import TransactionType
 from app.features.inventory.stock_check_models import StockCheckSource
 
@@ -15,21 +16,26 @@ class TransactionCreate(BaseModel):
     `quantity` is a delta, not an absolute count, and its sign must
     match the transaction type:
 
-      restock     +5   goods arriving
-      sale        -3   goods leaving
-      adjustment  ±n   a correction after a physical count
+      restock     +5     goods arriving
+      sale        -3     goods leaving
+      sale        -1.5   1.5 kg of dal leaving
+      adjustment  ±n     a correction after a physical count
 
     Signed deltas are what make the ledger reconstructible: the sum of
     a position's transactions is its stock level. Recording a sale as
     +3 would be the single easiest way to corrupt that, so the sign is
     validated per type rather than inferred.
+
+    Quantities are decimal to three places, because loose goods do not
+    come in whole numbers. Whether that makes sense for a given product
+    is the product's `unit` — three tenths of a can does not.
     """
 
     machine_id: uuid.UUID
     storage_position_id: uuid.UUID
     product_id: uuid.UUID
     type: TransactionType
-    quantity: int
+    quantity: Quantity
     batch_id: uuid.UUID | None = None
     # When it actually happened. Omit it and the server uses now, which
     # is right for a machine reporting live. A machine that was offline
@@ -47,7 +53,7 @@ class TransactionRead(BaseModel):
     product_id: uuid.UUID
     batch_id: uuid.UUID | None
     type: TransactionType
-    quantity: int
+    quantity: Quantity
     occurred_at: datetime.datetime
     created_at: datetime.datetime
 
@@ -61,7 +67,7 @@ class StockRead(BaseModel):
     storage_position_id: uuid.UUID
     product_id: uuid.UUID
     batch_id: uuid.UUID | None
-    quantity: int
+    quantity: Quantity
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
@@ -75,7 +81,7 @@ class UnmetDemandCreate(BaseModel):
 
     machine_id: uuid.UUID
     product_id: uuid.UUID
-    units: int = Field(gt=0)
+    units: Quantity = Field(gt=0)
     storage_position_id: uuid.UUID | None = None
     occurred_at: datetime.datetime | None = None
 
@@ -88,7 +94,7 @@ class UnmetDemandRead(BaseModel):
     machine_id: uuid.UUID
     storage_position_id: uuid.UUID | None
     product_id: uuid.UUID
-    units: int
+    units: Quantity
     occurred_at: datetime.datetime
     created_at: datetime.datetime
 
@@ -104,7 +110,9 @@ class StockMovementCreate(BaseModel):
     from_position_id: uuid.UUID
     to_position_id: uuid.UUID
     product_id: uuid.UUID
-    quantity: int = Field(gt=0, description="Always positive; direction is the two ids.")
+    quantity: Quantity = Field(
+        gt=0, description="Always positive; direction is the two ids."
+    )
     occurred_at: datetime.datetime | None = None
 
 
@@ -147,7 +155,7 @@ class StockMovementRead(BaseModel):
     from_position_id: uuid.UUID
     to_position_id: uuid.UUID
     product_id: uuid.UUID
-    quantity: int
+    quantity: Quantity
     moved_by: uuid.UUID | None
     occurred_at: datetime.datetime
     created_at: datetime.datetime
