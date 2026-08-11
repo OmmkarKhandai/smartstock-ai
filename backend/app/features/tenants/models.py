@@ -6,11 +6,12 @@ Tenants themselves have no tenant_id (there is nothing above them).
 
 import enum
 
-from sqlalchemy import Enum
+from sqlalchemy import Enum, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.core.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from app.core.money import DEFAULT_CURRENCY
 
 
 class BusinessType(str, enum.Enum):
@@ -45,4 +46,15 @@ class Tenant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(nullable=False)
     business_type: Mapped[BusinessType] = mapped_column(
         Enum(BusinessType, name="business_type"), nullable=False
+    )
+    # ISO 4217, one per tenant. This says how to *print* an amount and
+    # nothing else — nothing in the system converts between currencies,
+    # and nothing should until there is a rates source and a decision
+    # about which day's rate a historical sale is worth.
+    #
+    # A plain 3-char code rather than an enum: adding a currency should
+    # not need a migration, and there is no behaviour attached to which
+    # one it is.
+    currency: Mapped[str] = mapped_column(
+        String(3), nullable=False, default=DEFAULT_CURRENCY
     )

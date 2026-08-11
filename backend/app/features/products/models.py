@@ -11,15 +11,30 @@ supplier link yet.
 """
 
 import datetime
+import decimal
 import enum
 import uuid
 
-from sqlalchemy import Boolean, Date, Enum, ForeignKey, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    Enum,
+    ForeignKey,
+    Numeric,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.core.mixins import TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
+from app.core.money import DECIMAL_PLACES, MAX_DIGITS
+
+# See app/core/money.py. Two decimal places, not the three quantities
+# use: a paisa is the smallest thing anyone can pay.
+MONEY = Numeric(MAX_DIGITS, DECIMAL_PLACES)
 
 
 class UnitOfMeasure(str, enum.Enum):
@@ -42,6 +57,10 @@ class Product(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "barcode"),
         UniqueConstraint("tenant_id", "sku"),
+        CheckConstraint(
+            "sale_price IS NULL OR sale_price >= 0",
+            name="ck_product_sale_price_non_negative",
+        ),
     )
 
     sku: Mapped[str] = mapped_column(nullable=False)
@@ -64,15 +83,44 @@ class Product(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     sold_loose: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # What it currently sells for, per `unit` — so a loose product's
+    # price is per kilo, not per scoop.
+    #
+    # Nullable, and it stays nullable: a shop can be running the app for
+    # stock control before it has priced anything, and every product that
+    # existed before this column has no price. "Not priced yet" and
+    # "free" are different facts and must not collapse into 0.
+    #
+    # This is the CURRENT price, not the price history. What a past sale
+    # was worth lives on the transaction — see M12 step 2.
+    sale_price: Mapped[decimal.Decimal | None] = mapped_column(
+        MONEY, nullable=True
+    )
 
 
 class Batch(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     __tablename__ = "batches"
+    __table_args__ = (
+        CheckConstraint(
+            "unit_cost IS NULL OR unit_cost >= 0",
+            name="ck_batch_unit_cost_non_negative",
+        ),
+    )
 
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("products.id"), nullable=False, index=True
     )
     batch_code: Mapped[str] = mapped_column(nullable=False)
+    # What this delivery cost, per unit of the product.
+    #
+    # On the batch and not the product, because a batch *is* a delivery
+    # and a delivery has a price on its invoice. The same rice costs
+    # differently in different weeks, and averaging that away would make
+    # margin a fiction. FEFO already decides which batch left, so the
+    # cost of a sale is the cost of the batch it actually named.
+    unit_cost: Mapped[decimal.Decimal | None] = mapped_column(
+        MONEY, nullable=True
+    )
     expiry_date: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
     manufactured_at: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
     received_at: Mapped[datetime.datetime] = mapped_column(

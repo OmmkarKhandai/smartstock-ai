@@ -83,6 +83,7 @@ def create_product(
         barcode=payload.barcode,
         unit=payload.unit,
         sold_loose=payload.sold_loose,
+        sale_price=payload.sale_price,
     )
     db.add(product)
     db.commit()
@@ -139,6 +140,10 @@ def update_product(
         product.unit = payload.unit
     if payload.sold_loose is not None:
         product.sold_loose = payload.sold_loose
+    # Nullable, so "not sent" and "clear the price" both arrive as None.
+    # model_fields_set tells them apart, same as barcode.
+    if "sale_price" in payload.model_fields_set:
+        product.sale_price = payload.sale_price
 
     db.commit()
     db.refresh(product)

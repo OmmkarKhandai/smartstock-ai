@@ -9,18 +9,24 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.money import Price
+
 
 class BatchCreate(BaseModel):
     product_id: uuid.UUID
     batch_code: str = Field(min_length=1)
     expiry_date: datetime.date | None = None
     manufactured_at: datetime.date | None = None
+    # What this delivery cost per unit. Optional: plenty of stock
+    # arrives before anyone types in the invoice.
+    unit_cost: Price | None = None
 
 
 class BatchUpdate(BaseModel):
     batch_code: str | None = Field(default=None, min_length=1)
     expiry_date: datetime.date | None = None
     manufactured_at: datetime.date | None = None
+    unit_cost: Price | None = None
 
 
 class BatchRead(BaseModel):
@@ -32,6 +38,7 @@ class BatchRead(BaseModel):
     batch_code: str
     expiry_date: datetime.date | None
     manufactured_at: datetime.date | None
+    unit_cost: Price | None
     received_at: datetime.datetime
     created_at: datetime.datetime
     updated_at: datetime.datetime

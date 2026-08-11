@@ -48,6 +48,8 @@ def update_own_tenant(
         tenant.name = payload.name
     if payload.business_type is not None:
         tenant.business_type = payload.business_type
+    if payload.currency is not None:
+        tenant.currency = payload.currency
     db.commit()
     db.refresh(tenant)
     return tenant

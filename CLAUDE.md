@@ -104,6 +104,14 @@ Backend uses **feature-based organisation**: `backend/app/core/`
 - `products` has both `sku` (tenant's internal code) and `barcode`
   (nullable EAN/UPC), unique per `(tenant_id, barcode)`.
 - `batches` table holds expiry/lot data; `stock` references `batch_id`.
+- **Money is `NUMERIC(12, 2)` / `Decimal`, never float** —
+  `app/core/money.py`, a deliberate sibling of `quantity.py` rather than
+  a reuse of it: two places for money, three for quantities, and folding
+  them together would silently give one the wrong scale. `products.sale_price`
+  (current price, per unit), `batches.unit_cost` (a batch is a delivery
+  and a delivery has an invoice), `tenants.currency` (printing only —
+  nothing converts). **Prices are nullable and never defaulted to zero:
+  "not priced yet" and "free" are different facts.**
 - **Quantities are `NUMERIC(12, 3)` / `Decimal`, never float** (ADR-003).
   A kirana shop sells 1.5 kg of dal. Float cannot hold 0.1, so ten such
   sales from 1 kg would leave 1.4e-16 behind and break the M4 invariant.
@@ -123,7 +131,13 @@ See `docs/adr/` for the full reasoning behind these rules.
 `M1` skeleton · `M2` data layer · `M3` auth+RBAC · `M4` inventory engine ·
 `M5` simulator · `M6` demand forecasting · `M7` predictive maintenance ·
 `M8` procurement + computer vision · `M9` frontend · `M10` production ·
-`M11` manual shops (weights · tracking mode · staleness · estimation)
+`M11` manual shops (weights · tracking mode · staleness · estimation) ·
+`M12` money (prices · takings)
+
+**M12 step 1 (prices) is done.** `products.sale_price`,
+`batches.unit_cost`, `tenants.currency`, and `app/core/money.py`. Steps
+2–4 (a sale remembering its own price, the daily takings endpoint, and
+showing it) are not started — so **nothing computes takings yet**.
 
 **M11 is done, all five steps.** See ADR-003 and ADR-004.
 
@@ -573,7 +587,7 @@ and resolving an alert moved it from open to resolved. See
 ### Test counts
 | Suite | Tests | Needs | Interpreter |
 |---|---|---|---|
-| `backend` | 335 | a real Postgres, by design | WSL |
+| `backend` | 349 | a real Postgres, by design | WSL |
 | `simulator` | 53 | nothing | WSL |
 | `ml` | 111 | nothing | WSL |
 | `vision` | 14 | nothing (a camera only at runtime) | **Windows** |

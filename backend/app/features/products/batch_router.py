@@ -52,6 +52,7 @@ def create_batch(
         batch_code=payload.batch_code,
         expiry_date=payload.expiry_date,
         manufactured_at=payload.manufactured_at,
+        unit_cost=payload.unit_cost,
     )
     db.add(batch)
     db.commit()
@@ -106,6 +107,8 @@ def update_batch(
         batch.expiry_date = payload.expiry_date
     if "manufactured_at" in payload.model_fields_set:
         batch.manufactured_at = payload.manufactured_at
+    if "unit_cost" in payload.model_fields_set:
+        batch.unit_cost = payload.unit_cost
 
     db.commit()
     db.refresh(batch)

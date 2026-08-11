@@ -5,6 +5,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.money import Price
 from app.features.products.models import UnitOfMeasure
 
 
@@ -17,6 +18,9 @@ class ProductCreate(BaseModel):
     # they were — not a guess standing in for an unasked question.
     unit: UnitOfMeasure = UnitOfMeasure.EACH
     sold_loose: bool = False
+    # Per `unit`: a loose product is priced per kilo, not per scoop.
+    # Optional, because "not priced yet" is a real state and is not zero.
+    sale_price: Price | None = None
 
 
 class ProductUpdate(BaseModel):
@@ -25,6 +29,7 @@ class ProductUpdate(BaseModel):
     barcode: str | None = None
     unit: UnitOfMeasure | None = None
     sold_loose: bool | None = None
+    sale_price: Price | None = None
 
 
 class ProductRead(BaseModel):
@@ -37,5 +42,6 @@ class ProductRead(BaseModel):
     barcode: str | None
     unit: UnitOfMeasure
     sold_loose: bool
+    sale_price: Price | None
     created_at: datetime.datetime
     updated_at: datetime.datetime
