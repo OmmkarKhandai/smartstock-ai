@@ -21,7 +21,6 @@ from sqlalchemy import (
     Date,
     Enum,
     ForeignKey,
-    Numeric,
     UniqueConstraint,
     func,
 )
@@ -30,11 +29,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.core.mixins import TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
-from app.core.money import DECIMAL_PLACES, MAX_DIGITS
-
-# See app/core/money.py. Two decimal places, not the three quantities
-# use: a paisa is the smallest thing anyone can pay.
-MONEY = Numeric(MAX_DIGITS, DECIMAL_PLACES)
+# Two decimal places, not the three quantities use: a paisa is the
+# smallest thing anyone can pay. See app/core/money.py.
+from app.core.money import MONEY
 
 
 class UnitOfMeasure(str, enum.Enum):

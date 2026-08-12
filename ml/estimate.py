@@ -49,7 +49,7 @@ to go and count.
 import datetime
 from dataclasses import dataclass
 
-from ml.staleness import active_hours_between, open_hours
+from ml.trading_hours import active_hours_between, open_hours, walk_open_hours
 
 # Roughly how much a location's sales in any one hour vary about their
 # own average, as a fraction of that average. Calibrated against the
@@ -184,18 +184,10 @@ def consumed_seasonal(
         return 0.0
 
     fallback = sum(rates.values()) / len(rates) if rates else 0.0
-    total = 0.0
-    cursor = start
-    while cursor < end:
-        boundary = (cursor + datetime.timedelta(hours=1)).replace(
-            minute=0, second=0, microsecond=0
-        )
-        slice_end = min(boundary, end)
-        if cursor.hour in hours:
-            share = (slice_end - cursor).total_seconds() / 3600.0
-            total += rates.get(cursor.hour, fallback) * share
-        cursor = slice_end
-    return total
+    return sum(
+        rates.get(hour, fallback) * share
+        for hour, share in walk_open_hours(start, end, hours)
+    )
 
 
 def band(consumed: float, elapsed_hours: float) -> float:

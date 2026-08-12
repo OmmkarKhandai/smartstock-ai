@@ -26,7 +26,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.core.mixins import CreatedAtMixin, TenantScopedMixin, UUIDPrimaryKeyMixin
-from app.features.inventory.models import QUANTITY
+from app.core.quantity import QUANTITY
 
 
 class StockEstimate(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):

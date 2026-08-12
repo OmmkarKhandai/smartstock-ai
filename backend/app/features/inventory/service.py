@@ -205,6 +205,37 @@ def get_or_create_stock_row(
     return row
 
 
+def recorded_units_at(
+    db: Session,
+    tenant_id: uuid.UUID,
+    *,
+    position_id: uuid.UUID,
+    product_id: uuid.UUID,
+) -> decimal.Decimal:
+    """What the ledger says is at a position, summed across batches.
+
+    Both a stock check and a stock estimate compare themselves against
+    this number, and both were computing it inline. One definition
+    matters more than the duplication saved: if the two ever disagreed
+    about what "the recorded level" means, a discrepancy alert and an
+    estimate would quietly be measuring against different baselines.
+
+    Batches are summed away on purpose — a person counting a shelf, or a
+    camera looking at one, sees units, not lots.
+    """
+    return sum(
+        (
+            row.quantity
+            for row in db.query(Stock).filter(
+                Stock.tenant_id == tenant_id,
+                Stock.storage_position_id == position_id,
+                Stock.product_id == product_id,
+            )
+        ),
+        ZERO,
+    )
+
+
 def apply_delta(stock: Stock, delta: decimal.Decimal) -> Stock:
     """Move a stock level by `delta`, refusing to go below zero."""
     new_quantity = stock.quantity + delta

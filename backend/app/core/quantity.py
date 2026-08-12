@@ -31,9 +31,17 @@ from decimal import Decimal
 from typing import Annotated
 
 from pydantic import Field, PlainSerializer
+from sqlalchemy import Numeric
 
 MAX_DIGITS = 12
 DECIMAL_PLACES = 3
+
+# The column type, defined here beside the precision it depends on.
+# It lived in features/inventory/models.py, which meant two other
+# feature modules imported a shared database type out of one feature's
+# models — and the scale could drift from the constants above without
+# anything noticing.
+QUANTITY = Numeric(MAX_DIGITS, DECIMAL_PLACES)
 
 # Rejecting excess precision at the edge rather than letting Postgres
 # round it: a caller who sends 0.0005 kg should be told the system does

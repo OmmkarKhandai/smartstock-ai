@@ -34,20 +34,15 @@ one they can check against their own morning.
 """
 
 import datetime
-from collections import Counter
 from dataclasses import dataclass
+
+from ml.trading_hours import active_hours_between, open_hours
 
 STALENESS_ALERT_TYPE = "recording_gap"
 
 # The percentile of a location's own past gaps that counts as "longer
 # than it usually goes".
 QUIET_PERCENTILE = 0.95
-
-# An hour of the day counts as open if it carries at least this share of
-# the busiest hour's entries. Without a floor, one 3am delivery would
-# make 3am a trading hour forever; with too high a floor, the quiet end
-# of the day drops out and closing time looks like silence.
-OPEN_HOUR_SHARE = 0.10
 
 # Below this, there is not enough history to have an opinion. Two gaps
 # describe nothing, and firing on them would teach people to ignore this.
@@ -61,44 +56,6 @@ MIN_QUIET_HOURS = 3.0
 # Past this multiple of the threshold it stops looking like a busy
 # morning and starts looking like a day nobody wrote anything down.
 CRITICAL_MULTIPLE = 2.0
-
-
-def open_hours(times: list[datetime.datetime]) -> set[int]:
-    """Which hours of the day this location is normally active in."""
-    counts = Counter(moment.hour for moment in times)
-    if not counts:
-        return set()
-    busiest = max(counts.values())
-    return {
-        hour
-        for hour, count in counts.items()
-        if count >= busiest * OPEN_HOUR_SHARE
-    }
-
-
-def active_hours_between(
-    start: datetime.datetime, end: datetime.datetime, hours: set[int]
-) -> float:
-    """Hours between two moments, counting only open hours of the day.
-
-    Walks clock hour by clock hour rather than doing arithmetic on the
-    total, because a gap can start mid-hour, span a closing time, and end
-    mid-hour days later.
-    """
-    if end <= start or not hours:
-        return 0.0
-
-    total = 0.0
-    cursor = start
-    while cursor < end:
-        next_boundary = (cursor + datetime.timedelta(hours=1)).replace(
-            minute=0, second=0, microsecond=0
-        )
-        slice_end = min(next_boundary, end)
-        if cursor.hour in hours:
-            total += (slice_end - cursor).total_seconds() / 3600.0
-        cursor = slice_end
-    return total
 
 
 @dataclass(frozen=True)

@@ -32,9 +32,14 @@ from decimal import Decimal
 from typing import Annotated
 
 from pydantic import Field, PlainSerializer
+from sqlalchemy import Numeric
 
 MAX_DIGITS = 12
 DECIMAL_PLACES = 2
+
+# The column type, beside the precision it depends on — same reasoning
+# as QUANTITY in quantity.py.
+MONEY = Numeric(MAX_DIGITS, DECIMAL_PLACES)
 
 DEFAULT_CURRENCY = "INR"
 # ISO 4217: three uppercase letters. Validated rather than free text so a

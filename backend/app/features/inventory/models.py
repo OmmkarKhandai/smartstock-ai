@@ -23,7 +23,6 @@ from sqlalchemy import (
     CheckConstraint,
     Enum,
     ForeignKey,
-    Numeric,
     UniqueConstraint,
     func,
 )
@@ -32,13 +31,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.core.mixins import CreatedAtMixin, TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
-from app.core.quantity import DECIMAL_PLACES, MAX_DIGITS
 
 # Numeric, not Integer: a shop sells 1.5 kg of dal. Numeric is exact
 # decimal arithmetic in Postgres — unlike float8, which cannot hold 0.1
 # and would let a stock level drift away from the sum of its own
-# transactions. See app/core/quantity.py.
-QUANTITY = Numeric(MAX_DIGITS, DECIMAL_PLACES)
+# transactions. Defined in app/core/quantity.py beside its precision.
+from app.core.quantity import QUANTITY
 
 
 class TransactionType(str, enum.Enum):

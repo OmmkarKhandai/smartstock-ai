@@ -16,10 +16,9 @@ from app.core.database import get_db
 from app.core.quantity import ZERO, format_quantity
 from app.features.alerts.models import Alert, AlertSeverity, AlertStatus
 from app.features.auth.dependencies import get_current_user
-from app.features.inventory.models import Stock
 from app.features.inventory.schemas import StockCheckCreate, StockCheckRead
 from app.features.inventory.stock_check_models import StockCheck
-from app.features.inventory.service import resolve_location
+from app.features.inventory.service import recorded_units_at, resolve_location
 from app.features.machines.models import Machine
 from app.features.users.models import User
 
@@ -96,17 +95,11 @@ def create_stock_check(
         batch_id=None,
     )
 
-    # Summed across batches: a camera sees units on a shelf, not lots.
-    expected = sum(
-        (
-            row.quantity
-            for row in db.query(Stock).filter(
-                Stock.tenant_id == user.tenant_id,
-                Stock.storage_position_id == payload.storage_position_id,
-                Stock.product_id == payload.product_id,
-            )
-        ),
-        ZERO,
+    expected = recorded_units_at(
+        db,
+        user.tenant_id,
+        position_id=payload.storage_position_id,
+        product_id=payload.product_id,
     )
 
     check = StockCheck(

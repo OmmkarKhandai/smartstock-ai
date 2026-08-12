@@ -5,13 +5,12 @@ import datetime
 from ml.staleness import (
     MIN_GAPS,
     STALENESS_ALERT_TYPE,
-    active_hours_between,
     assess_location,
     gaps_in_hours,
-    open_hours,
     percentile,
     staleness_alerts_to_raise,
 )
+from ml.trading_hours import active_hours_between, open_hours
 
 NOW = datetime.datetime(2026, 8, 11, 18, 0, tzinfo=datetime.timezone.utc)
 

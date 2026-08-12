@@ -15,12 +15,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.quantity import ZERO
 from app.features.auth.dependencies import get_current_user
 from app.features.inventory.estimate_models import StockEstimate
-from app.features.inventory.models import Stock
 from app.features.inventory.schemas import StockEstimateCreate, StockEstimateRead
-from app.features.inventory.service import resolve_location
+from app.features.inventory.service import recorded_units_at, resolve_location
 from app.features.users.models import User
 
 router = APIRouter(prefix="/stock-estimates", tags=["inventory"])
@@ -52,19 +50,13 @@ def create_stock_estimate(
             detail="the interval must contain the estimate",
         )
 
-    # What the ledger claims right now, summed across batches — stored
-    # beside the estimate so the disagreement is preserved even after
-    # stock moves on.
-    recorded = sum(
-        (
-            row.quantity
-            for row in db.query(Stock).filter(
-                Stock.tenant_id == user.tenant_id,
-                Stock.storage_position_id == payload.storage_position_id,
-                Stock.product_id == payload.product_id,
-            )
-        ),
-        ZERO,
+    # What the ledger claims right now — stored beside the estimate so
+    # the disagreement is preserved even after stock moves on.
+    recorded = recorded_units_at(
+        db,
+        user.tenant_id,
+        position_id=payload.storage_position_id,
+        product_id=payload.product_id,
     )
 
     estimate = StockEstimate(

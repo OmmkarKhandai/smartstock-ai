@@ -94,14 +94,6 @@ export const UNIT_LABEL: Record<UnitOfMeasure, string> = {
   ml: 'Millilitres',
 }
 
-export const UNIT_SHORT: Record<UnitOfMeasure, string> = {
-  each: '',
-  kg: 'kg',
-  g: 'g',
-  litre: 'L',
-  ml: 'ml',
-}
-
 export interface Product {
   id: string
   sku: string
