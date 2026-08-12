@@ -1,11 +1,27 @@
 import { api } from '../api/client'
 import type { Alert, Machine, StockRow } from '../api/types'
+import { useState } from 'react'
 import type { BusinessProfile } from '../businessProfile'
 import { titleCase } from '../businessProfile'
+import { SetupChecklist } from '../components/SetupChecklist'
 import { Card, Empty, ErrorNote, Loading, SeverityBadge, Stat, Table } from '../components/ui'
 import { useFetch } from '../hooks'
+import type { SetupTab } from '../onboarding'
+import { isDismissed } from '../onboarding'
 
-export function Dashboard({ profile }: { profile: BusinessProfile }) {
+export function Dashboard({
+  profile,
+  tenantId,
+  onGo,
+}: {
+  profile: BusinessProfile
+  tenantId: string
+  onGo: (tab: SetupTab) => void
+}) {
+  // Read once on mount, not on every render: dismissing has to take
+  // effect immediately, and re-reading localStorage would fight the
+  // state update that makes it do so.
+  const [hidden, setHidden] = useState(() => isDismissed(tenantId))
   const machines = useFetch<Machine[]>(() => api.machines(), [])
   const stock = useFetch<StockRow[]>(() => api.stock(), [])
   const alerts = useFetch<Alert[]>(() => api.alerts({ status: 'open' }), [])
@@ -23,6 +39,15 @@ export function Dashboard({ profile }: { profile: BusinessProfile }) {
 
   return (
     <div className="space-y-6">
+      {!hidden && (
+        <SetupChecklist
+          profile={profile}
+          tenantId={tenantId}
+          onGo={onGo}
+          onDismiss={() => setHidden(true)}
+        />
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label={profile.unitTab} value={(machines.data ?? []).length} />
         <Stat label="Units on hand" value={units.toLocaleString()} />

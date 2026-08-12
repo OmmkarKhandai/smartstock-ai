@@ -125,7 +125,13 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl p-4">
-        {tab === 'dashboard' && <Dashboard profile={profile} />}
+        {tab === 'dashboard' && (
+          <Dashboard
+            profile={profile}
+            tenantId={tenant?.id ?? ''}
+            onGo={(next) => setTab(next)}
+          />
+        )}
         {tab === 'sites' && <Sites profile={profile} />}
         {tab === 'machines' && <Machines profile={profile} />}
         {tab === 'catalogue' && <Catalogue />}
