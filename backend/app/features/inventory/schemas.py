@@ -5,6 +5,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.money import Money, Price
 from app.core.quantity import Quantity
 from app.features.inventory.models import TransactionType
 from app.features.inventory.stock_check_models import StockCheckSource
@@ -54,8 +55,30 @@ class TransactionRead(BaseModel):
     batch_id: uuid.UUID | None
     type: TransactionType
     quantity: Quantity
+    # Captured by the server from the product when a sale is recorded;
+    # callers never supply it.  NULL means the product had not been
+    # priced yet, not that the sale was free.
+    unit_price: Price | None
     occurred_at: datetime.datetime
     created_at: datetime.datetime
+
+
+class DailyTakingsRead(BaseModel):
+    """One UTC calendar day's sales report.
+
+    `takings` is NULL if even one sale lacks a captured price.  A partial
+    total would look complete but silently omit money, whereas zero is a
+    real price and contributes normally.  `unpriced_*` tells the caller
+    exactly why a day is incomplete.
+    """
+
+    date: datetime.date
+    currency: str
+    sale_count: int
+    units_sold: Quantity
+    takings: Money | None
+    unpriced_sales: int
+    unpriced_units: Quantity
 
 
 class StockRead(BaseModel):

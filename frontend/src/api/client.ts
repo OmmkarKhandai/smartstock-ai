@@ -2,6 +2,7 @@ import type {
   Alert,
   AlertStatus,
   BusinessType,
+  DailyTakings,
   Machine,
   MachineType,
   Product,
@@ -258,6 +259,12 @@ export const api = {
 
   transactions: (params: { limit?: number; machine_id?: string } = {}) =>
     request<Transaction[]>(`/transactions${query({ limit: 50, ...params })}`),
+
+  // A UTC calendar-day report rather than a sum based on the browser's
+  // local time. The server includes quiet days so a run of zeros is not
+  // mistaken for missing history.
+  dailyTakings: (params: { days?: number } = {}) =>
+    request<DailyTakings[]>(`/takings/daily${query({ days: 7, ...params })}`),
 
   alerts: (params: { status?: AlertStatus; limit?: number } = {}) =>
     request<Alert[]>(`/alerts${query({ limit: 100, ...params })}`),

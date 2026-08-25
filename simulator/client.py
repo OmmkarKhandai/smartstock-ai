@@ -10,6 +10,7 @@ general-purpose SDK.
 """
 
 import datetime
+import decimal
 from typing import Any
 
 import httpx
@@ -162,6 +163,7 @@ class SmartStockClient:
         name: str,
         unit: str = "each",
         sold_loose: bool = False,
+        sale_price: decimal.Decimal | None = None,
     ) -> str:
         return self._request(
             "POST",
@@ -171,6 +173,10 @@ class SmartStockClient:
                 "name": name,
                 "unit": unit,
                 "sold_loose": sold_loose,
+                # float only at the wire, where the value is a JSON
+                # number anyway; None stays None, because an unpriced
+                # product is not a free one.
+                "sale_price": None if sale_price is None else float(sale_price),
             },
         ).json()["id"]
 

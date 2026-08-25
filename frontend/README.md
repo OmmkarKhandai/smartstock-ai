@@ -29,7 +29,7 @@ which comes with a fleet and history already in it.
 | View | What it does |
 |---|---|
 | Login | sign in, or create an account and its workspace |
-| Dashboard | machine count, units on hand, open and critical alert counts, recent open alerts |
+| Dashboard | machine count, units on hand, open and critical alert counts, seven days of takings, recent open alerts |
 | Sites | create, edit and delete sites |
 | Machines | create, edit and delete machines; a new machine gets its first storage position in the same step |
 | Catalogue | create, edit and delete products |

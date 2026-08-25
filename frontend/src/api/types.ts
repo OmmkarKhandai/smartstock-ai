@@ -121,8 +121,26 @@ export interface Transaction {
   product_id: string
   type: TransactionType
   quantity: number
+  // A sale remembers the price that applied when it happened. A product
+  // can be repriced later, so reports must never multiply old sales by
+  // its current price. Non-sales and sales made before pricing are null.
+  unit_price: number | null
   occurred_at: string
   created_at: string
+}
+
+// One tenant-scoped UTC calendar day of sales. `takings` is deliberately
+// nullable: a partial cash total looks trustworthy while omitting sales.
+// A zero is real (for example, a free item); null means at least one sale
+// did not have a price when it was recorded.
+export interface DailyTakings {
+  date: string
+  currency: string
+  sale_count: number
+  units_sold: number
+  takings: number | null
+  unpriced_sales: number
+  unpriced_units: number
 }
 
 export interface Supplier {

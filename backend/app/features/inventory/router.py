@@ -144,6 +144,18 @@ def create_transaction(
     )
     apply_delta(stock, payload.quantity)
 
+    # Copy the catalogue price onto the sale instead of pointing at it.
+    # A shop reprices; a report that multiplied last month's sales by
+    # this month's price would rewrite what those sales were worth.
+    #
+    # An unpriced product yields an unpriced sale, and that NULL is left
+    # alone rather than becoming 0.00. The takings report refuses to
+    # total a day containing one, which is the point: a partial cash
+    # total looks trustworthy while silently omitting money.
+    unit_price = None
+    if payload.type is TransactionType.SALE:
+        unit_price = resolve_product(db, user.tenant_id, payload.product_id).sale_price
+
     transaction = Transaction(
         tenant_id=user.tenant_id,
         machine_id=payload.machine_id,
@@ -152,6 +164,7 @@ def create_transaction(
         batch_id=payload.batch_id,
         type=payload.type,
         quantity=payload.quantity,
+        unit_price=unit_price,
         # Omitted means "happening now"; the column's server default
         # would do the same, but being explicit keeps the returned row
         # populated without a second round trip.

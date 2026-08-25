@@ -5,6 +5,7 @@ and two runs with the same config produce byte-identical output.
 """
 
 import datetime
+import decimal
 from dataclasses import dataclass, field
 
 
@@ -47,6 +48,22 @@ class SimulationConfig:
     product_skus: tuple[str, ...] = field(
         default_factory=lambda: ("COLA-330", "WATER-500", "CRISPS-40")
     )
+
+    # What the fleet charges. Derived per product rather than listed
+    # beside the SKUs, so adding a fourth product cannot leave a
+    # catalogue half-priced.
+    #
+    # The fleet sells at a price at all because M12's takings report has
+    # nothing to total otherwise: an unpriced catalogue makes every day
+    # "incomplete", which is the correct answer and a useless
+    # demonstration. Set base_sale_price to None to sell unpriced and
+    # exercise that path instead.
+    #
+    # Halves and quarters, deliberately: these cross the API as JSON
+    # numbers, and a price that is an exact binary fraction survives that
+    # trip unrounded. The backend keeps the authoritative Decimal.
+    base_sale_price: decimal.Decimal | None = decimal.Decimal("45.00")
+    sale_price_step: decimal.Decimal = decimal.Decimal("12.50")
 
     # Resolved once in __post_init__ and never recomputed. Excluded from
     # equality and repr because it is derived state, not a knob: two

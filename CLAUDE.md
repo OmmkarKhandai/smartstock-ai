@@ -132,12 +132,60 @@ See `docs/adr/` for the full reasoning behind these rules.
 `M5` simulator · `M6` demand forecasting · `M7` predictive maintenance ·
 `M8` procurement + computer vision · `M9` frontend · `M10` production ·
 `M11` manual shops (weights · tracking mode · staleness · estimation) ·
-`M12` money (prices · takings)
+`M12` money (prices · takings) · `M13` the counter (onboarding · selling)
 
-**M12 step 1 (prices) is done.** `products.sale_price`,
-`batches.unit_cost`, `tenants.currency`, and `app/core/money.py`. Steps
-2–4 (a sale remembering its own price, the daily takings endpoint, and
-showing it) are not started — so **nothing computes takings yet**.
+**M13 is in progress.** Step 1 (a new account is shown what to do
+first) is done: a four-step checklist worded from
+`businessProfile.ts`, ticking itself from real data rather than from
+clicking "next", dismissed per tenant in localStorage. **Step 2, the
+sale screen, is not started** — the frontend still has no caller for
+`POST /transactions`, so receiving a purchase order remains the only
+route to a ledger row from the interface. The checklist's fourth step
+says "get some stock on the record" for exactly that reason, and
+changes when the sale screen lands.
+
+**M12 is done, all four steps.**
+
+1. **Prices.** `products.sale_price`, `batches.unit_cost`,
+   `tenants.currency`, and `app/core/money.py`.
+2. **`transactions.unit_price`** — a sale copies the catalogue price
+   onto itself. Deliberately a snapshot and not a foreign key: a shop
+   reprices, and following the catalogue later would rewrite what an
+   already-completed sale was worth. NULL means the product was not
+   priced when it sold, which is not the same as free. A CHECK keeps
+   prices on sales only — a restock's money is the supplier's invoice
+   and lives on `batches.unit_cost`.
+3. **`GET /takings/daily`** (`features/inventory/takings_router.py`) —
+   sales per UTC calendar day, newest first, aggregated in Postgres.
+4. **The dashboard shows seven days of it.**
+
+**The decision worth keeping: a day it cannot total honestly gets no
+total.** SQL's `sum()` skips NULLs, so a day with nine priced sales and
+one unpriced one would report the nine as though that were the day's
+takings — a figure that looks complete, reconciles against nothing, and
+gives no hint it is short. So `takings` is NULL whenever
+`unpriced_sales` is above zero, and the count and units of those sales
+come back alongside so the caller can say *why*. Zero is left alone: a
+free sample was priced, and priced at nothing.
+
+Two smaller ones. **Quiet days are still returned** — an absent row and
+a zero row are different claims, and no caller can tell a quiet Tuesday
+from a gap in the data. **The day's total is rounded once**, not per
+sale: 1.005 kg at ₹3.33 is ₹3.34665, and rounding each line first turns
+three of them into ₹10.05 instead of ₹10.04.
+
+**The simulator now prices its catalogue** (`base_sale_price`,
+`sale_price_step`), because an unpriced fleet makes every simulated day
+"incomplete" — the correct answer and a useless demonstration. Set
+`base_sale_price` to None to exercise the unpriced path instead.
+
+Verified live, 72 ticks at seed 909: 139 units sold across two days,
+₹5442.50 and ₹2250.00, three quiet days reported as a complete zero.
+
+**Not done, and deliberately:** takings are UTC days, not the
+shopkeeper's own. Presenting them in local time is a real question and
+belongs with a `tenants.timezone` column rather than a guess made per
+request.
 
 **M11 is done, all five steps.** See ADR-003 and ADR-004.
 

@@ -87,7 +87,14 @@ def _create_products(
     products: dict[str, ProductPlan] = {}
 
     for index, sku in enumerate(config.product_skus):
-        product_id = client.create_product(sku, sku.replace("-", " ").title())
+        price = (
+            None
+            if config.base_sale_price is None
+            else config.base_sale_price + index * config.sale_price_step
+        )
+        product_id = client.create_product(
+            sku, sku.replace("-", " ").title(), sale_price=price
+        )
         plan = ProductPlan(sku=sku, product_id=product_id)
 
         # Two batches per product. Staggering the expiry per product as

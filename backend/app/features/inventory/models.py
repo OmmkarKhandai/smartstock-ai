@@ -37,6 +37,7 @@ from app.core.mixins import CreatedAtMixin, TenantScopedMixin, TimestampMixin, U
 # and would let a stock level drift away from the sum of its own
 # transactions. Defined in app/core/quantity.py beside its precision.
 from app.core.quantity import QUANTITY
+from app.core.money import MONEY
 
 
 class TransactionType(str, enum.Enum):
@@ -93,6 +94,16 @@ class Stock(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
 
 class Transaction(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
     __tablename__ = "transactions"
+    __table_args__ = (
+        # A price belongs only to a sale.  NULL remains valid for a sale:
+        # a product can honestly be not priced yet, which must not turn
+        # into a made-up zero in a takings report.  Non-sale ledger rows
+        # have no customer price at all.
+        CheckConstraint(
+            "unit_price IS NULL OR (type = 'SALE' AND unit_price >= 0)",
+            name="ck_transaction_unit_price_is_sale_price",
+        ),
+    )
 
     # When the sale or restock actually happened, as against created_at,
     # which is when the row reached the database. The two differ whenever
@@ -127,6 +138,15 @@ class Transaction(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
         Enum(TransactionType, name="transaction_type"), nullable=False
     )
     quantity: Mapped[decimal.Decimal] = mapped_column(QUANTITY, nullable=False)
+    # Copy the product's current sale price when a SALE is recorded.
+    #
+    # It is intentionally not a foreign key or a computed value.  A
+    # catalogue price changes over time; following it later would rewrite
+    # what an already-completed sale was worth.  A NULL snapshot says the
+    # sale happened before anyone priced the product, not that it was
+    # free.  See the daily takings report for how that distinction is
+    # surfaced rather than hidden.
+    unit_price: Mapped[decimal.Decimal | None] = mapped_column(MONEY, nullable=True)
 
 
 class StockMovement(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):

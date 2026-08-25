@@ -31,6 +31,13 @@ services:
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      # Browser credentials must never travel over plain HTTP outside
+      # localhost. Development intentionally keeps COOKIE_SECURE=false
+      # in .env, so production uses distinct override names rather than
+      # accidentally inheriting that development-only setting.
+      COOKIE_SECURE: ${PROD_COOKIE_SECURE:-true}
+      COOKIE_SAMESITE: ${PROD_COOKIE_SAMESITE:-lax}
+      LOG_LEVEL: ${PROD_LOG_LEVEL:-INFO}
     depends_on:
       db:
         # Waits for the healthcheck, not just for the container to exist.
