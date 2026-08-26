@@ -116,9 +116,17 @@ jobs:
           python-version: '3.12'
           cache: pip
       # Not vision/requirements.txt: that pulls torch and opencv, which
-      # is hundreds of megabytes to run tests that touch neither. The
-      # modules under test import them lazily for exactly this reason.
-      - run: pip install pytest
+      # is hundreds of megabytes to run tests that touch neither, and
+      # camera.py and detector.py import them lazily for exactly this
+      # reason.
+      #
+      # httpx is different and has to be here. client.py imports it at
+      # module level, and test_cli.py reaches it through vision.__main__,
+      # so collection failed with ModuleNotFoundError before any test
+      # ran. It is about a megabyte, so there is nothing to gain by
+      # making that import lazy too — the size argument above was only
+      # ever about the heavy pair.
+      - run: pip install pytest httpx
       - working-directory: vision
         run: python -m pytest -q
 
