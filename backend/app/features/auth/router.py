@@ -1,12 +1,28 @@
-"""Signup, login, and "who am I" endpoints."""
+"""Signup, login, logout, and "who am I" endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+import datetime
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.security import (
+    InvalidTokenError,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 from app.features.auth.cookies import clear_session_cookies, set_session_cookies
-from app.features.auth.dependencies import get_current_user
+from app.features.auth.dependencies import (
+    assert_csrf,
+    bearer_scheme,
+    get_current_user,
+    read_token,
+)
+from app.features.auth.service import purge_expired_revocations, revoke
 from app.features.auth.schemas import (
     LoginRequest,
     SignupRequest,
@@ -95,20 +111,69 @@ def login(
 
 
 @router.post("/logout", status_code=204)
-def logout(response: Response) -> None:
-    """Clear the browser's session cookies.
+def logout(
+    request: Request,
+    response: Response,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> None:
+    """Revoke the caller's token and clear the browser's cookies.
 
-    **This does not revoke the token.** Nothing records issued tokens, so
-    one already copied elsewhere keeps working until it expires — at most
-    `ACCESS_TOKEN_EXPIRE_MINUTES`. Revocation needs a server-side record
-    of sessions, which is a schema change and is not pretended at here.
+    Logging out now actually revokes. The token's `jti` goes on the
+    denylist, so the copy someone took keeps none of its power — which
+    matters most in the case where a person logs out *because* they
+    think it leaked.
 
-    What this *does* cover is the ordinary case: the browser forgets the
-    cookie, so the next request is unauthenticated. Deactivating a user
-    remains the immediate lever, because get_current_user re-reads them
-    on every request.
+    **Still deliberately unauthenticated.** Logging out is not a
+    privileged act, and demanding a valid token to perform it gets the
+    failure mode backwards: a caller whose token has expired, or who
+    holds something malformed, wants their cookies gone and should not
+    be met with a 401 telling them to log in first. So a token that
+    cannot be decoded is not an error here — the cookies are cleared and
+    the request succeeds. There is nothing to revoke in that case
+    anyway, because the signature check already refuses it.
+
+    A cookie-borne logout still passes the CSRF check. The header is not
+    ambient and needs none.
     """
+    token, from_cookie = read_token(request, credentials)
+    if from_cookie:
+        assert_csrf(request)
+
+    # Cleared no matter what happens below: this is the part the browser
+    # is asking for, and it must not depend on the token still parsing.
     clear_session_cookies(response)
+
+    if token is None:
+        return
+
+    try:
+        claims = decode_access_token(token)
+    except InvalidTokenError:
+        # Expired or malformed. Nothing to deny that is not already
+        # denied by the signature check.
+        return
+
+    jti = claims.get("jti")
+    if not isinstance(jti, str) or not jti:
+        # Issued before tokens carried a jti. get_current_user refuses
+        # those outright, so it is already unusable.
+        return
+
+    try:
+        user_id = uuid.UUID(claims["sub"])
+        tenant_id = uuid.UUID(claims["tenant_id"])
+        expires_at = datetime.datetime.fromtimestamp(
+            claims["exp"], tz=datetime.timezone.utc
+        )
+    except (KeyError, ValueError, TypeError, OSError):
+        return
+
+    revoke(db, jti=jti, user_id=user_id, tenant_id=tenant_id, expires_at=expires_at)
+
+    # The one moment new garbage appears is the one moment it is swept.
+    # See purge_expired_revocations for why this is not a cron job.
+    purge_expired_revocations(db)
 
 
 @router.get("/me", response_model=UserRead)

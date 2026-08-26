@@ -19,12 +19,17 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.logging import tenant_id_var
 from app.core.security import InvalidTokenError, decode_access_token
+from app.features.auth.service import is_revoked
 from app.features.users.models import User, UserRole
 
 # Reads the `Authorization: Bearer <token>` header. auto_error=False lets
 # us raise our own 401 with a WWW-Authenticate header rather than the
 # default 403, which is the correct status for "no credentials given".
-_bearer_scheme = HTTPBearer(auto_error=False)
+#
+# Public, along with assert_csrf and read_token, because logout needs
+# all three: it reads the same credential this does, but must not
+# *require* one.
+bearer_scheme = HTTPBearer(auto_error=False)
 
 _UNAUTHORISED = HTTPException(
     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -38,7 +43,7 @@ _UNAUTHORISED = HTTPException(
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def _assert_csrf(request: Request) -> None:
+def assert_csrf(request: Request) -> None:
     """Double-submit check for cookie-authenticated mutating requests.
 
     The header must match the CSRF cookie. An attacker's page can make
@@ -61,9 +66,33 @@ def _assert_csrf(request: Request) -> None:
         )
 
 
+def read_token(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None,
+) -> tuple[str | None, bool]:
+    """Pull the caller's token out of the header or the cookie.
+
+    Returns the token and whether it came from the cookie, because only
+    the cookie is ambient and so only the cookie needs a CSRF check.
+
+    Shared with logout rather than written twice. The two must agree on
+    which credential wins: if logout revoked the cookie's token while
+    the rest of the app authenticated with the header's, someone would
+    log out and stay logged in.
+    """
+    if credentials is not None:
+        return credentials.credentials, False
+
+    cookie = request.cookies.get(settings.session_cookie_name)
+    if cookie:
+        return cookie, True
+
+    return None, False
+
+
 def get_current_user(
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
     """Resolve the caller from their credentials, or raise 401.
@@ -81,17 +110,11 @@ def get_current_user(
     The token's claims are trusted only as far as the signature check —
     we still load the user from the database on every request, so a
     deactivated or deleted account stops working immediately instead of
-    staying valid until its token expires.
+    staying valid until its token expires. For the same reason the
+    token's `jti` is checked against the revocation list: a signature
+    proves a token was issued, never that it is still wanted.
     """
-    token: str | None = None
-    from_cookie = False
-
-    if credentials is not None:
-        token = credentials.credentials
-    else:
-        cookie = request.cookies.get(settings.session_cookie_name)
-        if cookie:
-            token, from_cookie = cookie, True
+    token, from_cookie = read_token(request, credentials)
 
     if token is None:
         raise _UNAUTHORISED
@@ -99,7 +122,7 @@ def get_current_user(
     # Only the cookie is ambient — a browser attaches it to requests the
     # user did not intend, so it alone needs CSRF protection.
     if from_cookie:
-        _assert_csrf(request)
+        assert_csrf(request)
 
     try:
         claims = decode_access_token(token)
@@ -110,6 +133,20 @@ def get_current_user(
         user_id = uuid.UUID(claims["sub"])
     except (KeyError, ValueError):
         raise _UNAUTHORISED from None
+
+    # Every token minted since revocation existed carries a jti. One
+    # without it can only be a token issued before that change, and it
+    # is refused rather than waved through: a token nothing can name is
+    # a token nothing can revoke, and accepting it would leave a hole
+    # exactly the shape of the feature. The cost is that everyone signs
+    # in once after the upgrade, which is bounded and visible, unlike
+    # the alternative.
+    jti = claims.get("jti")
+    if not isinstance(jti, str) or not jti:
+        raise _UNAUTHORISED
+
+    if is_revoked(db, jti):
+        raise _UNAUTHORISED
 
     user = db.get(User, user_id)
     if user is None or not user.is_active:

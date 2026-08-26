@@ -12,6 +12,11 @@ Two separate jobs live here, both pure functions with no database access:
    plus a signature made with our secret key. Anyone can *read* a JWT;
    only someone holding the secret can *forge* one. So a token proves
    identity without the server storing any session state.
+
+   Every token also carries a `jti`, a unique id for that one token.
+   That is the hook revocation hangs on: without it, one token is
+   indistinguishable from the next and "log me out" can only mean
+   "forget the cookie". See `app/features/auth/models.py`.
 """
 
 import uuid
@@ -85,6 +90,16 @@ def create_access_token(user_id: uuid.UUID, tenant_id: uuid.UUID, role: str) -> 
         "role": role,
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
+        # A unique id for this token, so it can be named and revoked
+        # later. A JWT is otherwise indistinguishable from every other
+        # token minted for the same user in the same second, and logging
+        # out could only ever mean "drop the cookie" — the copy an
+        # attacker took would keep working until it expired.
+        #
+        # uuid4, not a counter: revocation rows are public-ish in the
+        # sense that they are handed to a database, and a guessable jti
+        # would let someone revoke another user's live session.
+        "jti": uuid.uuid4().hex,
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 

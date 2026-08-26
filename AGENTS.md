@@ -132,7 +132,56 @@ See `docs/adr/` for the full reasoning behind these rules.
 `M5` simulator · `M6` demand forecasting · `M7` predictive maintenance ·
 `M8` procurement + computer vision · `M9` frontend · `M10` production ·
 `M11` manual shops (weights · tracking mode · staleness · estimation) ·
-`M12` money (prices · takings) · `M13` the counter (onboarding · selling)
+`M12` money (prices · takings) · `M13` the counter (onboarding · selling) ·
+`M14` the production tail (revocation · publishing images · log shipping)
+
+**M14 is in progress — step 1 done.**
+
+1. **Logging out actually revokes.** Until now `POST /auth/logout`
+   cleared the browser's cookies and nothing else, and the endpoint's
+   own docstring said so. That is not revocation: a JWT is valid because
+   it is *signed*, not because the server remembers issuing it, so a
+   copied token kept working until it expired — worst of all in the case
+   where someone logs out *because* they think it leaked. There was a
+   test named `test_logout_does_not_revoke_the_token` pinning the gap;
+   it is now `test_logout_revokes_the_token`.
+
+**Every token carries a `jti`**, a unique id, because that is the hook
+revocation hangs on — without it one token is indistinguishable from the
+next and "log me out" can only mean "forget the cookie".
+
+**A denylist, not a session table.** The alternative writes a row on the
+common path (logging in) to catch the rare one (logging out). Here
+`revoked_tokens` gains a row only when a token is actually revoked,
+which for most accounts is never.
+
+**A token with no `jti` is refused**, not waved through. Only a token
+minted before this change can look like that — the signature stops
+anyone forging one — but accepting it would leave a hole exactly the
+shape of the feature. The cost is that everyone signs in once after the
+upgrade, which is bounded and visible.
+
+**Revocation names one token, not an account.** Logging out of a laptop
+must not sign the same person out of the till.
+
+**Logout stays unauthenticated** on purpose. It is not a privileged act,
+and requiring a valid token gets the failure backwards: someone holding
+something expired or malformed wants their cookies gone, not a 401
+telling them to log in first. A cookie-borne logout still passes CSRF.
+
+**The table is self-limiting.** Past its own `exp` a revoked token is
+refused by the signature check anyway, so the row proves nothing.
+`purge_expired_revocations` runs on logout rather than on a schedule:
+logout is the one moment new garbage appears, so the cleanup cannot be
+forgotten or drift out of sync with the token lifetime, and it needs no
+scheduler this project does not have.
+
+**One comparison deliberately does not trust the server's timezone.**
+`expires_at` is a plain `timestamp`, like every time column here, so
+`service._naive_utc` normalises before writing and comparing. Elsewhere
+a misread timestamp shows the wrong hour; here it would purge a
+revocation *early*, and a token someone revoked would start working
+again.
 
 **M13 is done, all three steps.**
 

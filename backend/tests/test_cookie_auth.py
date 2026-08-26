@@ -207,17 +207,17 @@ def test_logout_clears_the_cookies(client):
     assert client.get("/auth/me").status_code == 401
 
 
-def test_logout_does_not_revoke_the_token(client):
-    """Stated rather than implied: nothing records issued tokens, so a
-    copied one keeps working until it expires."""
+def test_logout_revokes_the_token(client):
+    """The point of M14. This test used to assert the opposite, because
+    nothing recorded issued tokens and a copied one kept working until
+    it expired — which is the worst moment for it, since someone logging
+    out in a hurry is often doing it *because* they think it leaked."""
     token = signup(client).json()["access_token"]
 
     client.post("/auth/logout", headers={"X-CSRF-Token": csrf_of(client)})
 
-    still_valid = client.get(
-        "/auth/me", headers={"Authorization": f"Bearer {token}"}
-    )
-    assert still_valid.status_code == 200
+    revoked = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert revoked.status_code == 401
 
 
 def test_deactivating_a_user_does_take_effect_at_once(client, db_session):

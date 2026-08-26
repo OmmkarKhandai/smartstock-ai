@@ -11,6 +11,7 @@ from app.core.database import Base
 # Import every feature's models module so its tables register on
 # Base.metadata before autogenerate compares it against the database.
 from app.features.alerts import models as alerts_models  # noqa: F401
+from app.features.auth import models as auth_models  # noqa: F401
 from app.features.inventory import models as inventory_models  # noqa: F401
 from app.features.inventory import estimate_models  # noqa: F401
 from app.features.inventory import stock_check_models  # noqa: F401
