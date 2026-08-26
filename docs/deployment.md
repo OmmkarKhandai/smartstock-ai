@@ -150,15 +150,57 @@ stampede of cold starts helps least. The app was fine; its dependency
 was not. The container `HEALTHCHECK` uses `/health/live` for exactly
 this reason; a load balancer should use `/health`.
 
-## Known gaps
+## Publishing images (M14)
 
-- No CD workflow — CI builds images but pushes nowhere, since there is no
-  registry to push to.
+Every push to `main` that passes the tests publishes two images to the
+GitHub Container Registry:
+
+```
+ghcr.io/ommkarkhandai/smartstock-ai/api:latest
+ghcr.io/ommkarkhandai/smartstock-ai/web:latest
+```
+
+Both are also tagged with the commit sha. Deploy the **sha**, not
+`latest`: `latest` says nothing about what is inside it, two deploys a
+minute apart can be different builds, and a rollback needs to name the
+build before this one.
+
+```bash
+docker pull ghcr.io/ommkarkhandai/smartstock-ai/api:$(git rev-parse HEAD)
+```
+
+Three decisions worth keeping:
+
+- **GHCR, not Docker Hub.** It authenticates with the `GITHUB_TOKEN` the
+  workflow already has, so publishing needs no secret anyone has to
+  create, rotate, or accidentally commit. The ECR row in the table above
+  is still the right answer once there is an AWS account to put it in.
+- **Pull requests build but never publish.** A fork's `GITHUB_TOKEN` is
+  read-only so the push would fail anyway, and more importantly a pull
+  request from anyone at all must not be able to put an image under this
+  project's name.
+- **The job's token is scoped to `contents: read` and `packages: write`**
+  rather than the workflow default, which is broader than the work.
+
+**A trap, since it cost a moment here:** GHCR rejects an image name
+containing capitals, and this repository's owner has them. The workflow
+lowercases `GITHUB_REPOSITORY` with bash's `${VAR,,}` expansion. Without
+that, every publish fails on a name that appears nowhere in the file.
+
+**Images are published, not deployed.** Nothing pulls them automatically
+— there is no environment to pull them into (see the AWS section above).
+This is the half of continuous delivery that does not need credentials.
+
+## Known gaps
 - No log *aggregation*: the app emits structured JSON on stdout and
   exposes `/metrics`, but nothing here ships them anywhere. That is a
   deployment concern (a log driver, a Prometheus scrape config) rather
   than an application one.
-- Tokens have no refresh or revocation: they expire after 60 minutes and
-  that is the whole story. Deactivating a user takes effect immediately
-  because `get_current_user` re-reads the user on every request, which
-  covers the case that matters most.
+- Tokens have no **refresh**: they expire after 60 minutes and the
+  person signs in again. Revocation does now exist — logging out puts
+  the token's `jti` on a denylist checked on every request (M14) — as
+  does deactivating a user, which takes effect immediately because
+  `get_current_user` re-reads them on every request.
+- Nothing pulls the published images. See "Publishing images" above:
+  delivery stops at the registry because there is no environment beyond
+  it.

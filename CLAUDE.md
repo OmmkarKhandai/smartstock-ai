@@ -135,7 +135,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 `M12` money (prices · takings) · `M13` the counter (onboarding · selling) ·
 `M14` the production tail (revocation · publishing images · log shipping)
 
-**M14 is in progress — step 1 done.**
+**M14 is in progress — steps 1 and 2 done.**
 
 1. **Logging out actually revokes.** Until now `POST /auth/logout`
    cleared the browser's cookies and nothing else, and the endpoint's
@@ -182,6 +182,34 @@ scheduler this project does not have.
 a misread timestamp shows the wrong hour; here it would purge a
 revocation *early*, and a token someone revoked would start working
 again.
+
+2. **The images are published.** CI built them and pushed nowhere. Every
+   passing push to `main` now publishes
+   `ghcr.io/ommkarkhandai/smartstock-ai/{api,web}` to the GitHub
+   Container Registry, tagged `latest` **and** with the commit sha.
+
+**Deploy the sha, not `latest`.** `latest` says nothing about what is
+inside it, two deploys a minute apart can be different builds, and a
+rollback needs to name the build before this one.
+
+**GHCR rather than Docker Hub**, because it authenticates with the
+`GITHUB_TOKEN` the workflow already holds — no secret for anyone to
+create, rotate or accidentally commit. ECR remains the right answer once
+there is an AWS account to put it in.
+
+**Pull requests build but never publish.** A fork's `GITHUB_TOKEN` is
+read-only so the push would fail anyway, and a pull request from anyone
+at all must not be able to put an image under this project's name. The
+job's token is narrowed to `contents: read` + `packages: write`.
+
+**The trap:** GHCR rejects an image name containing capitals, and this
+repository's owner has them. The workflow lowercases
+`GITHUB_REPOSITORY` with bash's `${VAR,,}`; without it every publish
+fails on a name that appears nowhere in the file.
+
+**Published is not deployed.** Nothing pulls these images, because there
+is no environment to pull them into — that half of delivery is the half
+that needs the AWS credentials this project does not have.
 
 **M13 is done, all three steps.**
 
