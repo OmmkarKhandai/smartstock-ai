@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 
-from app.core.security import create_access_token, decode_access_token
+from app.core.security import CLOCK_SKEW_LEEWAY, create_access_token, decode_access_token
 from app.features.auth.models import RevokedToken
 from app.features.auth.service import (
     is_revoked,
@@ -195,6 +195,37 @@ def test_expired_rows_are_purged_and_live_ones_are_not(client, db_session):
     assert removed == 1
     assert is_revoked(db_session, "expired-token") is False
     assert is_revoked(db_session, "live-token") is True
+
+
+def test_a_revoked_row_survives_until_the_clock_skew_leeway_also_passes(
+    client, db_session
+):
+    """decode_access_token grants every token CLOCK_SKEW_LEEWAY past its
+    exp, so purging a revocation the instant exp passes would leave a
+    revoked token still decodable with nothing left to deny it — the
+    exact "starts working again" failure this table exists to prevent.
+    """
+    body = signup(client).json()
+    user_id = uuid.UUID(body["user"]["id"])
+    tenant_id = uuid.UUID(body["user"]["tenant_id"])
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    # Past its own exp, but still inside the leeway decode_access_token
+    # itself would still accept it under.
+    just_expired = now - (CLOCK_SKEW_LEEWAY / 2)
+
+    revoke(
+        db_session,
+        jti="just-expired-token",
+        user_id=user_id,
+        tenant_id=tenant_id,
+        expires_at=just_expired,
+    )
+
+    removed = purge_expired_revocations(db_session, now=now)
+
+    assert removed == 0
+    assert is_revoked(db_session, "just-expired-token") is True
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,7 @@ import uuid
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.security import CLOCK_SKEW_LEEWAY
 from app.features.auth.models import RevokedToken
 
 
@@ -78,7 +79,15 @@ def purge_expired_revocations(db: Session, now: datetime.datetime | None = None)
     """Drop revocation rows for tokens that have expired anyway.
 
     Past its own `exp` a token is refused by the signature check, so its
-    revocation row proves nothing and only costs space.
+    revocation row proves nothing and only costs space. But
+    `decode_access_token` grants every token `CLOCK_SKEW_LEEWAY` past its
+    `exp` — the same allowance that keeps a just-issued token from being
+    rejected by a verifier whose clock trails the issuer's. A row purged
+    the instant `expires_at` passes would leave a revoked token *still
+    decodable* under that leeway with nothing left to deny it: exactly
+    the "a token someone revoked starts working again" failure this
+    table exists to prevent. So a row is kept until the same leeway has
+    also passed, matching the window the signature check itself honours.
 
     Called from logout rather than from a scheduled job, deliberately.
     The table only grows when someone logs out, so logout is exactly the
@@ -88,8 +97,7 @@ def purge_expired_revocations(db: Session, now: datetime.datetime | None = None)
     Returns the number of rows removed, which is almost always zero.
     """
     moment = now or datetime.datetime.now(datetime.timezone.utc)
-    result = db.execute(
-        delete(RevokedToken).where(RevokedToken.expires_at < _naive_utc(moment))
-    )
+    cutoff = _naive_utc(moment) - CLOCK_SKEW_LEEWAY
+    result = db.execute(delete(RevokedToken).where(RevokedToken.expires_at < cutoff))
     db.commit()
     return result.rowcount or 0
