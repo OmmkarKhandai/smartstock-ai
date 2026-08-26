@@ -5,34 +5,10 @@ import type { BusinessProfile } from '../businessProfile'
 import { titleCase } from '../businessProfile'
 import { SetupChecklist } from '../components/SetupChecklist'
 import { Card, Empty, ErrorNote, Loading, SeverityBadge, Stat, Table } from '../components/ui'
+import { formatDay, formatMoney } from '../format'
 import { useFetch } from '../hooks'
 import type { SetupTab } from '../onboarding'
 import { isDismissed } from '../onboarding'
-
-function formatDay(date: string): string {
-  // `date` is a UTC calendar day, not an instant in the viewer's locale.
-  // Pinning the formatter to UTC avoids a US browser relabelling a row for
-  // 2026-08-19 as Aug 18 merely because midnight UTC is the prior evening.
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(`${date}T00:00:00Z`))
-}
-
-function formatMoney(amount: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency,
-    }).format(amount)
-  } catch {
-    // Currency is validated by the API, but retain a readable value if a
-    // malformed response ever reaches the UI instead of breaking the page.
-    return `${currency} ${amount.toFixed(2)}`
-  }
-}
 
 function unpricedSummary(day: DailyTakings): string {
   const sales = `${day.unpriced_sales} unpriced sale${day.unpriced_sales === 1 ? '' : 's'}`
