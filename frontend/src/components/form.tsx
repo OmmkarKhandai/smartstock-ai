@@ -54,11 +54,18 @@ export function NumberInput({
   value,
   onChange,
   min,
+  // A number input rejects 1.5 while its step is the default 1, so
+  // anything sold by weight has to pass "any". Leaving the default
+  // alone keeps every existing caller behaving exactly as before.
+  step,
+  hint,
 }: {
   label: string
   value: number
   onChange: (value: number) => void
   min?: number
+  step?: number | 'any'
+  hint?: string
 }) {
   return (
     <Field label={label}>
@@ -66,9 +73,11 @@ export function NumberInput({
         type="number"
         value={value}
         min={min}
+        step={step}
         onChange={(e) => onChange(Number(e.target.value))}
         className={FIELD}
       />
+      {hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}
     </Field>
   )
 }

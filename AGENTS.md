@@ -134,15 +134,43 @@ See `docs/adr/` for the full reasoning behind these rules.
 `M11` manual shops (weights · tracking mode · staleness · estimation) ·
 `M12` money (prices · takings) · `M13` the counter (onboarding · selling)
 
-**M13 is in progress.** Step 1 (a new account is shown what to do
-first) is done: a four-step checklist worded from
-`businessProfile.ts`, ticking itself from real data rather than from
-clicking "next", dismissed per tenant in localStorage. **Step 2, the
-sale screen, is not started** — the frontend still has no caller for
-`POST /transactions`, so receiving a purchase order remains the only
-route to a ledger row from the interface. The checklist's fourth step
-says "get some stock on the record" for exactly that reason, and
-changes when the sale screen lands.
+**M13 is in progress — steps 1 and 2 done.**
+
+1. **A new account is shown what to do first.** A four-step checklist
+   worded from `businessProfile.ts`, ticking itself from real data
+   rather than from clicking "next", dismissed per tenant in
+   localStorage.
+2. **The sale screen** (`frontend/src/pages/Sell.tsx`). Until it existed
+   the interface could not put a row in the ledger at all — receiving a
+   purchase order was the only route, which is a strange thing to tell
+   someone who has just sold a bag of rice. The checklist's fourth step
+   now says "record your first sale" and points here.
+
+**It sells a shelf line, not a catalogue product.** A transaction names
+one exact stock row — machine, position, product *and batch* — and the
+engine deliberately does not pick a batch. A plain product list would
+have to guess one, and guessing `null` fails outright in a shop whose
+stock arrived against a lot: the sale would be recorded against a row
+holding nothing while the goods sat in the batch beside it. Choosing a
+real line makes that unsayable, and stops anyone selling what is absent.
+
+**The sign is applied once, on the way out.** Ledger quantities are
+signed deltas and a sale is negative — the M4 invariant depends on it —
+but nobody at a counter should have to know that, so the person types a
+positive number and `Sell.tsx` negates it.
+
+**The gap this uncovered:** `sale_price` existed in the API from M12
+step 1 and **nowhere in the frontend**. There was no way to price
+anything from the interface, so a real tenant's takings would have read
+"incomplete" forever no matter what they sold. The Catalogue now has a
+price field and column, and blank stays blank — `""` clears the price,
+which is not the same as `0`. Also added: `Tenant.currency` (returned by
+the API since M12 and never read), `api.batches()`, `api.createTransaction()`,
+and `src/format.ts`, which is `formatMoney`/`formatDay` lifted out of
+Dashboard so the takings table and a sale receipt cannot drift apart.
+
+**Step 3 is not started.** Nothing here records *who* served, and a
+counter with two people on it will eventually want that.
 
 **M12 is done, all four steps.**
 

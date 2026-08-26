@@ -41,6 +41,8 @@ export interface Tenant {
   id: string
   name: string
   business_type: BusinessType
+  // How to print an amount. Nothing converts between currencies.
+  currency: string
   created_at: string
   updated_at: string
 }
@@ -101,6 +103,19 @@ export interface Product {
   barcode: string | null
   unit: UnitOfMeasure
   sold_loose: boolean
+  // What it currently sells for, per unit. Null is "nobody has priced
+  // this yet", which is not the same as free: selling an unpriced
+  // product records a sale with no price, and leaves that day's takings
+  // untotalled rather than quietly short.
+  sale_price: number | null
+}
+
+export interface Batch {
+  id: string
+  product_id: string
+  batch_code: string
+  expiry_date: string | null
+  unit_cost: number | null
 }
 
 export interface StockRow {

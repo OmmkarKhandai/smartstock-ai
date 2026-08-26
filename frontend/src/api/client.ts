@@ -1,6 +1,7 @@
 import type {
   Alert,
   AlertStatus,
+  Batch,
   BusinessType,
   DailyTakings,
   Machine,
@@ -15,6 +16,7 @@ import type {
   Tenant,
   TrackingMode,
   Transaction,
+  TransactionType,
   UnitOfMeasure,
   User,
 } from './types'
@@ -195,6 +197,7 @@ export const api = {
     barcode?: string | null
     unit?: UnitOfMeasure
     sold_loose?: boolean
+    sale_price?: number | null
   }) => request<Product>('/products', { method: 'POST', body: JSON.stringify(body) }),
   updateProduct: (
     id: string,
@@ -204,6 +207,7 @@ export const api = {
       barcode?: string | null
       unit?: UnitOfMeasure
       sold_loose?: boolean
+      sale_price?: number | null
     },
   ) =>
     request<Product>(`/products/${id}`, {
@@ -212,6 +216,8 @@ export const api = {
     }),
   deleteProduct: (id: string) =>
     request<void>(`/products/${id}`, { method: 'DELETE' }),
+
+  batches: () => request<Batch[]>('/batches'),
 
   // --- suppliers ---
   suppliers: () => request<Supplier[]>('/suppliers'),
@@ -259,6 +265,22 @@ export const api = {
 
   transactions: (params: { limit?: number; machine_id?: string } = {}) =>
     request<Transaction[]>(`/transactions${query({ limit: 50, ...params })}`),
+
+  // The only way a stock level moves. Quantities are signed deltas, so a
+  // sale is a negative number. Sell.tsx does that conversion in one
+  // place, where a person types the positive amount they actually sold.
+  createTransaction: (body: {
+    machine_id: string
+    storage_position_id: string
+    product_id: string
+    batch_id?: string | null
+    type: TransactionType
+    quantity: number
+  }) =>
+    request<Transaction>('/transactions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // A UTC calendar-day report rather than a sum based on the browser's
   // local time. The server includes quiet days so a run of zeros is not

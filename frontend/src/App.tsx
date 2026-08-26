@@ -10,6 +10,7 @@ import { Dashboard } from './pages/Dashboard'
 import { Login } from './pages/Login'
 import { Machines } from './pages/Machines'
 import { Procurement } from './pages/Procurement'
+import { Sell } from './pages/Sell'
 import { Sites } from './pages/Sites'
 import { Stock } from './pages/Stock'
 
@@ -19,6 +20,7 @@ type Tab =
   | 'machines'
   | 'catalogue'
   | 'stock'
+  | 'sell'
   | 'procurement'
   | 'alerts'
 
@@ -31,6 +33,9 @@ const tabsFor = (profile: BusinessProfile): { id: Tab; label: string }[] => [
   { id: 'machines', label: profile.unitTab },
   { id: 'catalogue', label: 'Catalogue' },
   { id: 'stock', label: 'Stock' },
+  // Next to Stock rather than at the end: selling is the thing that
+  // happens most, and it is the other half of looking at a shelf.
+  { id: 'sell', label: 'Sell' },
   { id: 'procurement', label: 'Procurement' },
   { id: 'alerts', label: 'Alerts' },
 ]
@@ -72,6 +77,10 @@ export default function App() {
   }
 
   const profile = profileFor(tenant)
+  // Printing only, and only ever the tenant's own. The fallback covers
+  // the moment before the tenant has loaded; it never overrides a real
+  // one, and nothing here converts between currencies.
+  const currency = tenant?.currency ?? 'INR'
 
   if (!user) {
     return (
@@ -134,8 +143,9 @@ export default function App() {
         )}
         {tab === 'sites' && <Sites profile={profile} />}
         {tab === 'machines' && <Machines profile={profile} />}
-        {tab === 'catalogue' && <Catalogue />}
+        {tab === 'catalogue' && <Catalogue currency={currency} />}
         {tab === 'stock' && <Stock profile={profile} />}
+        {tab === 'sell' && <Sell profile={profile} currency={currency} />}
         {tab === 'procurement' && <Procurement />}
         {tab === 'alerts' && <Alerts profile={profile} />}
       </main>

@@ -4,6 +4,7 @@ import type { Product, UnitOfMeasure } from '../api/types'
 import { UNIT_LABEL } from '../api/types'
 import { ApiForm, Checkbox, Select, TextInput, Toolbar } from '../components/form'
 import { Button, Card, Empty, ErrorNote, Loading, Table } from '../components/ui'
+import { formatMoney } from '../format'
 import { useFetch } from '../hooks'
 
 const UNIT_OPTIONS = (Object.keys(UNIT_LABEL) as UnitOfMeasure[]).map((value) => ({
@@ -11,7 +12,7 @@ const UNIT_OPTIONS = (Object.keys(UNIT_LABEL) as UnitOfMeasure[]).map((value) =>
   label: UNIT_LABEL[value],
 }))
 
-export function Catalogue() {
+export function Catalogue({ currency }: { currency: string }) {
   const products = useFetch<Product[]>(() => api.products(), [])
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<Product | null>(null)
@@ -22,6 +23,10 @@ export function Catalogue() {
   const [barcode, setBarcode] = useState('')
   const [unit, setUnit] = useState<UnitOfMeasure>('each')
   const [soldLoose, setSoldLoose] = useState(false)
+  // Held as a string, not a number, because "" and 0 are different
+  // answers here: blank means nobody has priced this, zero means it is
+  // genuinely given away. A numeric state would collapse the two.
+  const [price, setPrice] = useState('')
 
   function startAdd() {
     setSku('')
@@ -29,6 +34,7 @@ export function Catalogue() {
     setBarcode('')
     setUnit('each')
     setSoldLoose(false)
+    setPrice('')
     setEditing(null)
     setAdding((open) => !open)
   }
@@ -41,7 +47,11 @@ export function Catalogue() {
     setBarcode(product.barcode ?? '')
     setUnit(product.unit)
     setSoldLoose(product.sold_loose)
+    setPrice(product.sale_price === null ? '' : String(product.sale_price))
   }
+
+  /** Blank clears the price; anything else is sent as a number. */
+  const priceForApi = () => (price.trim() === '' ? null : Number(price))
 
   function done() {
     setAdding(false)
@@ -72,6 +82,13 @@ export function Catalogue() {
         placeholder="EAN / UPC"
       />
       <Select label="Sold by" value={unit} onChange={setUnit} options={UNIT_OPTIONS} />
+      <TextInput
+        label="Price per unit (optional)"
+        value={price}
+        onChange={setPrice}
+        type="number"
+        placeholder="Leave blank if not priced yet"
+      />
       <Checkbox
         label="Sold loose"
         hint="Scooped or poured out, so the amount is never exact — rice from a sack, oil from a tin. A sealed 1 kg packet is not loose."
@@ -95,6 +112,7 @@ export function Catalogue() {
               barcode: barcode || null,
               unit,
               sold_loose: soldLoose,
+              sale_price: priceForApi(),
             })
           }
           onDone={done}
@@ -114,6 +132,7 @@ export function Catalogue() {
                 barcode: barcode || null,
                 unit,
                 sold_loose: soldLoose,
+                sale_price: priceForApi(),
               })
             }
             onDone={done}
@@ -134,7 +153,7 @@ export function Catalogue() {
         ) : (products.data ?? []).length === 0 ? (
           <Empty>No products yet.</Empty>
         ) : (
-          <Table head={['SKU', 'Name', 'Sold by', 'Barcode', '']}>
+          <Table head={['SKU', 'Name', 'Sold by', 'Price', 'Barcode', '']}>
             {(products.data ?? []).map((product) => (
               <tr key={product.id}>
                 <td className="px-3 py-2 font-mono text-xs">{product.sku}</td>
@@ -145,6 +164,16 @@ export function Catalogue() {
                     <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">
                       loose
                     </span>
+                  )}
+                </td>
+                <td className="px-3 py-2 tabular-nums">
+                  {product.sale_price === null ? (
+                    // Not the same as free, and not shown as though it
+                    // were: an unpriced product sells without a price
+                    // and leaves that day's takings untotalled.
+                    <span className="text-amber-700">Not priced</span>
+                  ) : (
+                    formatMoney(product.sale_price, currency)
                   )}
                 </td>
                 <td className="px-3 py-2 font-mono text-xs text-slate-500">

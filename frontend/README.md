@@ -32,10 +32,30 @@ which comes with a fleet and history already in it.
 | Dashboard | machine count, units on hand, open and critical alert counts, seven days of takings, recent open alerts |
 | Sites | create, edit and delete sites |
 | Machines | create, edit and delete machines; a new machine gets its first storage position in the same step |
-| Catalogue | create, edit and delete products |
+| Catalogue | create, edit and delete products, including the price each sells at |
 | Stock | stock per machine and product, summed across batches |
+| Sell | record a sale against a shelf line; recent sales with what each took |
 | Procurement | suppliers, and purchase orders through draft → placed → received |
 | Alerts | filter by status; acknowledge or resolve |
+
+**Sell asks what came off a shelf, not what is in the catalogue.** A
+transaction names one exact stock row — machine, position, product *and
+batch* — and the engine deliberately does not choose a batch for you. A
+plain product list would have to guess one, and guessing "no batch"
+fails outright in a shop whose stock arrived against a lot: the sale
+would be recorded against a row holding nothing while the goods sat in
+the batch beside it. Picking a real shelf line makes that unsayable,
+and stops anyone selling what is not there.
+
+The person types a **positive** number. Ledger quantities are signed
+deltas and a sale is negative — that is what keeps a stock level equal
+to the sum of its own transactions — but nobody at a counter should
+have to know it, so the sign is applied once on the way out.
+
+A product with no price still sells. The sale is recorded without one,
+and the day's takings stay untotalled rather than quietly short; the
+screen says so at the time, and the Catalogue shows which products are
+unpriced.
 
 Only the transitions the backend actually allows are offered — a draft
 shows *Place*, a placed order shows *Receive*, a received one shows

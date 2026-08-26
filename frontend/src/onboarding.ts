@@ -22,7 +22,7 @@ import type { BusinessProfile } from './businessProfile'
 import { titleCase } from './businessProfile'
 
 /** Tabs a setup step can send someone to. */
-export type SetupTab = 'sites' | 'machines' | 'catalogue' | 'procurement'
+export type SetupTab = 'sites' | 'machines' | 'catalogue' | 'procurement' | 'sell'
 
 export interface SetupStep {
   id: string
@@ -74,15 +74,17 @@ export function setupState(
     },
     {
       id: 'stock',
-      label: 'Get some stock on the record',
-      // Deliberately "stock arriving" and not "your first sale", which
-      // is the step this ought to be. There is no screen that records a
-      // sale yet — receiving a purchase order is currently the only way
-      // to put a row in the ledger from the app. Pointing someone at a
-      // thing that does not exist would be worse than naming the thing
-      // that does.
-      hint: 'Receive a purchase order, and the stock lands on the shelf.',
-      tab: 'procurement',
+      label: 'Record your first sale',
+      // This step used to say "get some stock on the record" and point
+      // at Procurement, because receiving a purchase order was the only
+      // way the interface could put a row in the ledger. The sale screen
+      // (M13 step 2) is that missing route, so the step now names what
+      // it always meant. It still ticks on any ledger row, not only a
+      // sale: someone whose stock arrived through a purchase order has
+      // genuinely done this, and un-ticking a finished step because the
+      // route changed would be a lie about their own history.
+      hint: 'Sell something from the shelf and the ledger has its first row.',
+      tab: 'sell',
       done: counts.ledgerRows > 0,
     },
   ]
