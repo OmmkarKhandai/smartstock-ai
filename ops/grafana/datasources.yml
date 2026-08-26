@@ -1,0 +1,21 @@
+# Grafana's two data sources, provisioned from this file rather than
+# clicked in through the UI.
+#
+# The reason is the same one behind every other config file here: a
+# dashboard someone configured by hand exists only in that container's
+# volume, and is gone the first time it is recreated. This file is in
+# git, so the stack comes up already knowing where to look.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100

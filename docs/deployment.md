@@ -135,6 +135,62 @@ histogram in Prometheus text format. Two deliberate constraints:
 Put `/metrics` on an internal network. It is unauthenticated by design,
 as scrapers generally are.
 
+### Where the logs and metrics actually go (M14)
+
+The app has emitted both since M10 and nothing collected either.
+`docker-compose.observability.yml` is the collector:
+
+```bash
+docker compose -f docker-compose.yml                -f docker-compose.prod.yml                -f docker-compose.observability.yml up -d --build
+# Grafana     http://localhost:3000   (admin / $GRAFANA_PASSWORD)
+# Prometheus  http://localhost:9090
+```
+
+| Piece | Job | Reachable from the host |
+|---|---|---|
+| Prometheus | scrapes `api:8000/metrics` every 15s | yes, for poking at |
+| Loki | stores log lines | **no** — it has no auth |
+| Promtail | reads container logs, pushes to Loki | no |
+| Grafana | reads both, datasources provisioned from `ops/grafana/` | yes |
+
+**It is a separate file on purpose.** Plenty of deployments ship to
+something managed instead, and should not have to run their own stack to
+get the production compose file. Leaving it out changes nothing about
+the app — it writes to stdout and serves an endpoint, and collection was
+always somebody else's job. That is exactly what makes the two
+swappable, and it is the reason the app has no logging SDK in it.
+
+**Only `level` becomes a Loki label.** This is the same decision
+`app/core/metrics.py` makes about `/metrics`, for the same reason: label
+values multiply the number of streams stored, so a `request_id` label
+would mint one stream per request and a `tenant_id` label one per
+customer — which is both how a log backend falls over and, for
+`tenant_id`, a way of publishing the customer list to anyone who can
+list labels. The fields are still parsed and still searchable, filtered
+at query time rather than indexed:
+
+```logql
+{service="api"} | json | request_id = "b1c2…"
+```
+
+**Promtail reads the Docker socket, read-only, and that is worth being
+uncomfortable about.** A container that can read that socket can read
+every other container's output. The alternative — the app writing to a
+shared volume — puts log rotation back inside the application, which is
+worse.
+
+**Log rotation is separate from log shipping.** `docker-compose.prod.yml`
+caps the API and web containers at 10 MB × 5 files. Rotation bounds what
+sits on the host; collection copies it off. Neither replaces the other,
+and a collector that falls behind must not be the reason a disk fills.
+
+**Verified end to end**: with the stack up, Prometheus reported
+`up{job="smartstock-api"} = 1` and had scraped `smartstock_requests_total`
+broken down by route and status — including `route="unmatched"` for a
+404, and with no `tenant` label anywhere. Loki held lines from all eight
+containers, indexed on `container`/`level`/`service` only, with
+`request_id` present in the parsed JSON and absent from the label list.
+
 ### Liveness and readiness are different questions
 
 | Endpoint | Asks | Touches the database |
@@ -192,10 +248,12 @@ that, every publish fails on a name that appears nowhere in the file.
 This is the half of continuous delivery that does not need credentials.
 
 ## Known gaps
-- No log *aggregation*: the app emits structured JSON on stdout and
-  exposes `/metrics`, but nothing here ships them anywhere. That is a
-  deployment concern (a log driver, a Prometheus scrape config) rather
-  than an application one.
+- No alerting. Metrics are collected and can be looked at; nothing pages
+  anyone. Prometheus has an alertmanager for this and it is not wired,
+  because an alert with nowhere to go is a rule nobody reads.
+- The observability stack has no retention story beyond Prometheus's 15
+  days and Loki's defaults. Fine for a laptop, a decision for a real
+  deployment.
 - Tokens have no **refresh**: they expire after 60 minutes and the
   person signs in again. Revocation does now exist — logging out puts
   the token's `jti` on a denylist checked on every request (M14) — as

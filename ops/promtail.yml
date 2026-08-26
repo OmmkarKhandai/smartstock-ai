@@ -1,0 +1,73 @@
+# What ships container logs into Loki.
+#
+# The app already writes one JSON object per line to stdout (see
+# app/core/logging.py). Docker captures stdout; Promtail reads it from
+# the Docker daemon and pushes it to Loki. Nothing in the application
+# changes to make this work, which is the reason logs go to stdout in
+# the first place rather than to a file the app has to manage.
+
+server:
+  http_listen_port: 9080
+  log_level: warn
+
+positions:
+  # How far into each stream Promtail has read. On the volume, not in
+  # the container's writable layer, or a restart re-ships everything
+  # already stored.
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: containers
+    docker_sd_configs:
+      # Discovers containers from the Docker daemon, so a service added
+      # to the compose file is collected without editing this file.
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+
+    relabel_configs:
+      - source_labels: ["__meta_docker_container_name"]
+        # Docker reports names with a leading slash.
+        regex: "/(.*)"
+        target_label: container
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_service"]
+        target_label: service
+
+    pipeline_stages:
+      # Parse the app's JSON so its fields are queryable, rather than
+      # matching substrings against a line of text.
+      - json:
+          expressions:
+            ts: ts
+            level: level
+            logger: logger
+            request_id: request_id
+            tenant_id: tenant_id
+
+      # **Only `level` becomes a label.** This is the same decision
+      # app/core/metrics.py makes about /metrics and for the same
+      # reason: a label's values multiply the number of streams stored,
+      # so labelling by request_id would mint one stream per request and
+      # labelling by tenant_id would mint one per customer — which is
+      # both how a log backend falls over and, for tenant_id, a way of
+      # publishing the customer list to anyone who can list labels.
+      #
+      # The parsed fields are still there and still searchable; they are
+      # just filtered at query time instead of indexed. In LogQL:
+      #   {service="api"} | json | request_id = "…"
+      - labels:
+          level:
+
+      # Use the app's own timestamp rather than the moment Promtail read
+      # the line. Otherwise a backlog after a restart lands every stored
+      # line at "now" and the ordering of an incident is lost — the same
+      # event-time-is-not-write-time rule the transactions table follows.
+      - timestamp:
+          source: ts
+          format: RFC3339Nano
+          # A container that is not the app (Postgres, Grafana) writes
+          # plain text with no `ts` field, so parsing fails for it.
+          # Fall back to the read time rather than dropping the line.
+          action_on_failure: fudge

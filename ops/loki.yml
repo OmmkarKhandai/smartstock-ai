@@ -1,0 +1,50 @@
+# Loki, running as a single process with local disk storage.
+#
+# This is the smallest configuration that is still a real log store. A
+# production deployment would point `storage` at object storage (S3, or
+# whatever the host offers) and run the components separately; nothing
+# above this file changes when it does, which is the point of keeping
+# the storage choice here rather than in the compose file.
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  # Loki is chatty at info level and its own logs are not the ones being
+  # collected here.
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  # One copy. Replication is for a cluster, and this is one process.
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  # Lets the parsed JSON fields ride along without becoming labels. See
+  # the cardinality note in ops/promtail.yml — this is what makes
+  # "keep request_id queryable but not a label" possible.
+  allow_structured_metadata: true
+  # A simulator replaying a week of history in seconds produces logs in
+  # bursts that the default rate limit rejects, and a dropped log during
+  # the exact run you are debugging is the worst possible time for it.
+  ingestion_rate_mb: 16
+  ingestion_burst_size_mb: 32
+  reject_old_samples: false

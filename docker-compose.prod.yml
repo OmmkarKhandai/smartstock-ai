@@ -1,5 +1,8 @@
 # Production-shaped stack: database, API and frontend, all containers.
 #
+# For where the logs and metrics go, see docker-compose.observability.yml
+# — a separate, optional overlay.
+#
 # Run with both files so this layers on top of the development one:
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
@@ -38,6 +41,22 @@ services:
       COOKIE_SECURE: ${PROD_COOKIE_SECURE:-true}
       COOKIE_SAMESITE: ${PROD_COOKIE_SAMESITE:-lax}
       LOG_LEVEL: ${PROD_LOG_LEVEL:-INFO}
+    # Docker's default json-file driver keeps every line forever. An API
+    # logging a request per line fills a disk on a long-running host,
+    # and a full disk takes the database down with it. Capped here
+    # rather than left to the daemon's config, so the limit travels with
+    # the stack instead of being a thing someone has to remember to set
+    # on each host.
+    #
+    # This is independent of shipping logs anywhere: rotation bounds
+    # what sits on the host, collection copies it off. Neither replaces
+    # the other — a collector that falls behind must not be the reason a
+    # disk fills.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     depends_on:
       db:
         # Waits for the healthcheck, not just for the container to exist.
@@ -76,6 +95,11 @@ services:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     image: smartstock-web
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     depends_on:
       - api
     ports:

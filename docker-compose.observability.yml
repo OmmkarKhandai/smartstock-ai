@@ -1,0 +1,93 @@
+# Where the logs and metrics actually go (M14 step 3).
+#
+# The application has emitted structured JSON on stdout and served
+# /metrics since M10, and nothing collected either. This file is the
+# collector: Prometheus scrapes the metrics, Promtail ships the logs
+# into Loki, and Grafana reads both.
+#
+# Run it on top of the other two files:
+#   docker compose -f docker-compose.yml \
+#                  -f docker-compose.prod.yml \
+#                  -f docker-compose.observability.yml up -d
+#
+# **It is a separate file on purpose.** Plenty of deployments ship to
+# something managed — CloudWatch, Grafana Cloud, whatever the host
+# offers — and should not be made to run their own stack to get the
+# production compose file. Leaving this out changes nothing about the
+# app, because the app was never talking to it: it writes to stdout and
+# serves an endpoint, and collection is somebody else's job. That is
+# what makes the two swappable.
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Metrics here are for looking at a recent incident, not for
+      # capacity planning a year out, and the default retention will
+      # happily fill a laptop.
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - api
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+
+  loki:
+    image: grafana/loki:3.3.2
+    restart: unless-stopped
+    command: -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./ops/loki.yml:/etc/loki/loki.yml:ro
+      - loki_data:/loki
+    # Deliberately not published to the host. Loki has no
+    # authentication in this configuration (`auth_enabled: false`), so
+    # the only things that should reach it are Promtail and Grafana,
+    # both of which are on this network.
+
+  promtail:
+    image: grafana/promtail:3.3.2
+    restart: unless-stopped
+    command: -config.file=/etc/promtail/promtail.yml
+    volumes:
+      - ./ops/promtail.yml:/etc/promtail/promtail.yml:ro
+      # Read-only, and worth being uncomfortable about: the Docker
+      # socket is root on the host. Promtail needs it to discover
+      # containers and read their logs, and `:ro` stops it starting or
+      # stopping anything, but a container that can read this socket can
+      # read every other container's output. That is the actual trade
+      # being made by collecting logs this way, and the alternative — the
+      # app writing to a shared volume — puts log rotation back into the
+      # application, which is worse.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - promtail_positions:/tmp
+    depends_on:
+      - loki
+
+  grafana:
+    image: grafana/grafana:11.5.1
+    restart: unless-stopped
+    environment:
+      # Local-only default. Anything reachable from outside a laptop
+      # must set this — an unauthenticated Grafana wired to these two
+      # sources is a public read of every log line the app has written.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./ops/grafana:/etc/grafana/provisioning/datasources:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - loki
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+
+volumes:
+  prometheus_data:
+  loki_data:
+  grafana_data:
+  promtail_positions:

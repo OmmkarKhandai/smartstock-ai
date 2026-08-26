@@ -32,9 +32,11 @@ smartstock-ai/            <- the actual git repo (this folder)
     src/api/              client + response types
     src/pages/            Login, Dashboard, Machines, Stock, Alerts
     Dockerfile            build with Node, serve with nginx
-  .github/workflows/ci.yml  all four suites + image builds
+  .github/workflows/ci.yml  all four suites + images, published to GHCR
   docker-compose.prod.yml   db + api + migrate + web
-  docs/deployment.md        M10 notes, and what is not deployed
+  docker-compose.observability.yml  prometheus + loki + promtail + grafana
+  ops/                      scrape, log-shipping and datasource configs
+  docs/deployment.md        M10/M14 notes, and what is not deployed
   simulator/              hardware simulator (M5) — an API client
     config.py             one object describes a whole run
     devices.py            demand + sensor behaviour (pure, no HTTP)
@@ -135,7 +137,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 `M12` money (prices · takings) · `M13` the counter (onboarding · selling) ·
 `M14` the production tail (revocation · publishing images · log shipping)
 
-**M14 is in progress — steps 1 and 2 done.**
+**M14 is done, all three steps.**
 
 1. **Logging out actually revokes.** Until now `POST /auth/logout`
    cleared the browser's cookies and nothing else, and the endpoint's
@@ -210,6 +212,47 @@ fails on a name that appears nowhere in the file.
 **Published is not deployed.** Nothing pulls these images, because there
 is no environment to pull them into — that half of delivery is the half
 that needs the AWS credentials this project does not have.
+
+3. **The logs and metrics go somewhere.** The app has emitted structured
+   JSON on stdout and served `/metrics` since M10 and nothing collected
+   either. `docker-compose.observability.yml` adds Prometheus (scrapes
+   the API), Loki + Promtail (ship container logs) and Grafana, with
+   configs in `ops/`.
+
+**A separate compose file on purpose.** Plenty of deployments ship to
+something managed and should not have to run their own stack to get the
+production file. Leaving it out changes nothing about the app, because
+the app was never talking to it — it writes to stdout and serves an
+endpoint, and collection is somebody else's job. That is what makes the
+two swappable, and why there is no logging SDK in the application.
+
+**Only `level` becomes a Loki label** — the same decision
+`app/core/metrics.py` makes about `/metrics`, for the same reason. Label
+values multiply stored streams, so a `request_id` label mints one per
+request and a `tenant_id` label one per customer: how a log backend
+falls over, and for `tenant_id` a way of publishing the customer list.
+The fields stay parsed and searchable, filtered at query time:
+`{service="api"} | json | request_id = "…"`.
+
+**Rotation is not shipping.** `docker-compose.prod.yml` caps container
+logs at 10 MB × 5 files. Rotation bounds what sits on the host,
+collection copies it off; a collector falling behind must not be the
+reason a disk fills.
+
+**Promtail reads the Docker socket read-only**, which is worth being
+uncomfortable about — anything that can read it can read every
+container's output. The alternative puts log rotation back inside the
+application.
+
+**Verified with the stack actually running**: `up{job="smartstock-api"}`
+= 1, `smartstock_requests_total` broken down by route and status
+(including `route="unmatched"` for a 404, and no `tenant` label
+anywhere), and Loki holding lines from all eight containers indexed on
+`container`/`level`/`service` only, `request_id` parsed but not a label.
+
+**Still not done, and it needs credentials, not code:** the AWS
+deployment. Also deliberately absent: alerting (an alert with nowhere to
+go is a rule nobody reads) and a real retention policy.
 
 **M13 is done, all three steps.**
 
