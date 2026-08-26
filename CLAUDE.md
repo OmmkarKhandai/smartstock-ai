@@ -288,7 +288,7 @@ and the rate could be scaled by it.
 
 **Do not add features or dependencies beyond the current milestone.**
 
-## Current status — M10, all milestones complete
+## Current status — M13, all milestones complete
 Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 
 **M1 (project skeleton) is done.** What now exists:
@@ -691,7 +691,7 @@ and resolving an alert moved it from open to resolved. See
 ### Test counts
 | Suite | Tests | Needs | Interpreter |
 |---|---|---|---|
-| `backend` | 349 | a real Postgres, by design | WSL |
+| `backend` | 373 | a real Postgres, by design | WSL |
 | `simulator` | 53 | nothing | WSL |
 | `ml` | 111 | nothing | WSL |
 | `vision` | 14 | nothing (a camera only at runtime) | **Windows** |
