@@ -840,6 +840,12 @@ and resolving an alert moved it from open to resolved. See
   logs and served `/metrics` from M10 and nothing gathered either until
   M14, which is indistinguishable from not having them at the one moment
   they matter.
+- **A green suite locally is not a green CI, and nobody was looking.**
+  The Vision job had failed on every push for weeks: `client.py` imports
+  `httpx` at module level and CI installs only pytest, so collection
+  died before a test ran. It passed everywhere a human ran it because
+  every venv anyone uses already has `httpx` — FastAPI's TestClient
+  depends on it. Check the actual run, not the local result.
 
 ## Development setup
 
