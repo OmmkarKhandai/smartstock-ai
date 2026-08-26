@@ -258,3 +258,16 @@ def downgrade() -> None:
     op.drop_table('products')
     op.drop_table('tenants')
     # ### end Alembic commands ###
+
+    # Added by hand. In Postgres an enum is a type in its own right, not
+    # part of the table that uses it: create_table creates it, drop_table
+    # does NOT drop it. Autogenerate leaves these out, so a downgrade
+    # followed by an upgrade failed with 'type "user_role" already
+    # exists' — a migration that only breaks the second time it is run,
+    # which is the sort that reaches production. See the same fix in
+    # 8fa6c6d5621e for where this was first caught.
+    op.execute("DROP TYPE IF EXISTS transaction_type")
+    op.execute("DROP TYPE IF EXISTS alert_status")
+    op.execute("DROP TYPE IF EXISTS alert_severity")
+    op.execute("DROP TYPE IF EXISTS machine_type")
+    op.execute("DROP TYPE IF EXISTS user_role")
