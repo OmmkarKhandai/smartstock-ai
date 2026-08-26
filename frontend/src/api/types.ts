@@ -142,6 +142,14 @@ export interface Transaction {
   unit_price: number | null
   occurred_at: string
   created_at: string
+  // Who recorded the row, stamped by the server from the token. Null on
+  // rows written before the ledger tracked this, which is not the same
+  // as nobody having served them.
+  recorded_by: string | null
+  // Resolved server-side, because GET /users is admin/manager only and
+  // the person reading the sale screen is usually staff — they would
+  // otherwise see an id and never a name. Falls back to the email.
+  recorded_by_name: string | null
 }
 
 // One tenant-scoped UTC calendar day of sales. `takings` is deliberately

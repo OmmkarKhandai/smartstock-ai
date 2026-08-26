@@ -382,3 +382,83 @@ def test_filter_the_ledger_by_type(client, depot):
     ).json()
 
     assert [t["type"] for t in sales] == ["sale"]
+
+
+# --- who served (M13 step 3) -------------------------------------------
+
+
+def test_a_sale_records_who_served_it(client, depot):
+    sale = depot["transact"]("restock", 20, depot["shelf"])
+
+    assert sale.json()["recorded_by"] == depot["admin_id"]
+
+
+def test_the_name_is_resolved_so_staff_can_read_it(client, depot):
+    # GET /users is admin/manager only, so the person at the counter
+    # could otherwise see an id and never a name.
+    body = depot["transact"]("restock", 20, depot["shelf"]).json()
+
+    assert body["recorded_by_name"] == "Ada Admin"
+
+
+def test_a_user_without_a_name_falls_back_to_their_email(client, depot):
+    staff = depot["add_user"]("staff")
+
+    body = depot["transact"]("restock", 5, depot["shelf"], who=staff["headers"]).json()
+
+    assert body["recorded_by"] == staff["id"]
+    assert body["recorded_by_name"] == staff["email"]
+
+
+def test_the_recorder_comes_from_the_token_not_the_payload(client, depot):
+    # An insert-only record anyone can sign with someone else's name is
+    # worse than no record at all, because it looks like evidence.
+    staff = depot["add_user"]("staff")
+
+    forged = client.post(
+        "/transactions",
+        json={
+            "machine_id": depot["machine_id"],
+            "storage_position_id": depot["shelf"],
+            "product_id": depot["product_id"],
+            "type": "restock",
+            "quantity": 4,
+            "recorded_by": depot["admin_id"],
+        },
+        headers=staff["headers"],
+    )
+
+    assert forged.status_code == 201
+    assert forged.json()["recorded_by"] == staff["id"]
+
+
+def test_the_ledger_can_be_filtered_by_who_recorded_it(client, depot):
+    staff = depot["add_user"]("staff")
+    depot["transact"]("restock", 20, depot["shelf"])
+    depot["transact"]("sale", -2, depot["shelf"], who=staff["headers"])
+
+    theirs = client.get(
+        "/transactions",
+        params={"recorded_by": staff["id"]},
+        headers=depot["headers"],
+    ).json()
+
+    assert [row["quantity"] for row in theirs] == [-2]
+    assert all(row["recorded_by"] == staff["id"] for row in theirs)
+
+
+def test_a_shift_with_two_people_on_it_stays_distinguishable(client, depot):
+    first = depot["add_user"]("staff")
+    second = depot["add_user"]("staff")
+    depot["transact"]("restock", 20, depot["shelf"])
+    depot["transact"]("sale", -1, depot["shelf"], who=first["headers"])
+    depot["transact"]("sale", -2, depot["shelf"], who=second["headers"])
+
+    sales = [
+        row
+        for row in client.get(
+            "/transactions", params={"type": "sale"}, headers=depot["headers"]
+        ).json()
+    ]
+
+    assert {row["recorded_by"] for row in sales} == {first["id"], second["id"]}

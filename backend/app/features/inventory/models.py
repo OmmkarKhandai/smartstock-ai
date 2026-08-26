@@ -17,6 +17,7 @@ moves that have no human operator.
 import datetime
 import decimal
 import enum
+import typing
 import uuid
 
 from sqlalchemy import (
@@ -27,7 +28,7 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.core.mixins import CreatedAtMixin, TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
@@ -38,6 +39,13 @@ from app.core.mixins import CreatedAtMixin, TenantScopedMixin, TimestampMixin, U
 # transactions. Defined in app/core/quantity.py beside its precision.
 from app.core.quantity import QUANTITY
 from app.core.money import MONEY
+
+if typing.TYPE_CHECKING:
+    # Import only for the annotation. At runtime this module must not
+    # import the users feature: users is imported by auth, auth by the
+    # routers, and the routers by inventory — a real import here closes
+    # that loop. SQLAlchemy resolves the "User" string itself.
+    from app.features.users.models import User
 
 
 class TransactionType(str, enum.Enum):
@@ -147,6 +155,46 @@ class Transaction(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):
     # free.  See the daily takings report for how that distinction is
     # surfaced rather than hidden.
     unit_price: Mapped[decimal.Decimal | None] = mapped_column(MONEY, nullable=True)
+    # Who recorded the row. A counter with two people on it eventually
+    # wants to ask "who served that?", and until now the ledger could
+    # not answer: every row said what moved and none said by whom.
+    #
+    # Nullable, and deliberately not backfilled. Every transaction
+    # written from here on has an authenticated user behind it, but rows
+    # written before this column existed genuinely have no such record.
+    # Stamping them with anybody — the tenant's first admin, say — would
+    # invent a fact about who was standing there, which is the same
+    # mistake unit_price refused to make when it left old sales NULL
+    # rather than pricing them from today's catalogue.
+    #
+    # ondelete is left alone on purpose: users are deactivated rather
+    # than deleted (see the users router), so a served-by pointer stays
+    # resolvable for the life of the ledger.
+    recorded_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True
+    )
+    # Read-only convenience for the API layer. Without it, listing fifty
+    # sales means fifty follow-up queries to turn ids into names, and the
+    # sale screen cannot show them at all: GET /users is admin/manager
+    # only, and the person at the counter is usually STAFF.
+    #
+    # selectin, not the lazy default: one extra query for the whole list
+    # instead of one per row, and — unlike lazy="raise" — it is still
+    # loaded on the single row POST /transactions hands straight back.
+    recorded_by_user: Mapped["User | None"] = relationship("User", lazy="selectin")
+
+    @property
+    def recorded_by_name(self) -> str | None:
+        """The name to print beside the row, or None if unrecorded.
+
+        full_name is nullable — a user invited by email may never have
+        set one — so the email stands in rather than showing a blank
+        column beside a sale that does have a known author.
+        """
+        user = self.recorded_by_user
+        if user is None:
+            return None
+        return user.full_name or user.email
 
 
 class StockMovement(UUIDPrimaryKeyMixin, TenantScopedMixin, CreatedAtMixin, Base):

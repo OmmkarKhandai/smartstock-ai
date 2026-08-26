@@ -134,7 +134,7 @@ See `docs/adr/` for the full reasoning behind these rules.
 `M11` manual shops (weights · tracking mode · staleness · estimation) ·
 `M12` money (prices · takings) · `M13` the counter (onboarding · selling)
 
-**M13 is in progress — steps 1 and 2 done.**
+**M13 is done, all three steps.**
 
 1. **A new account is shown what to do first.** A four-step checklist
    worded from `businessProfile.ts`, ticking itself from real data
@@ -169,8 +169,36 @@ the API since M12 and never read), `api.batches()`, `api.createTransaction()`,
 and `src/format.ts`, which is `formatMoney`/`formatDay` lifted out of
 Dashboard so the takings table and a sale receipt cannot drift apart.
 
-**Step 3 is not started.** Nothing here records *who* served, and a
-counter with two people on it will eventually want that.
+3. **Who served.** `transactions.recorded_by`, a nullable FK to
+   `users`, stamped by the server from the token. The sale screen shows
+   it in a "Served by" column and `GET /transactions?recorded_by=` can
+   filter on it.
+
+**Stamped from the token, never from the payload.** An insert-only
+record anyone can sign with somebody else's name is worse than no
+record of who served, because it looks like evidence. A `recorded_by`
+in the request body is ignored.
+
+**Nullable and not backfilled**, for the same reason `unit_price` left
+old sales NULL: rows written before the column existed were served by
+*someone*, and stamping them with the tenant's first admin would invent
+a fact about who was standing at the counter. The frontend prints those
+as "—", not "Unknown".
+
+**The name is resolved server-side** (`Transaction.recorded_by_name`, a
+property, not a column) because `GET /users` is admin/manager only and
+the person at a counter is usually STAFF — the screen would otherwise
+have an id it could never turn into a name. It falls back to the email
+when a user has no `full_name`. The relationship is `lazy="selectin"`:
+one extra query for a whole list rather than one per row, and unlike
+`lazy="raise"` it is still loaded on the single row `POST` hands back.
+
+**Autogenerate needed reading again** — the fourth time now. It emitted
+`create_foreign_key(None, ...)` and a matching `drop_constraint(None,
+...)`; Postgres names a constraint itself on the way up, but the
+downgrade had nothing to drop and would have failed on first rollback.
+Named `transactions_recorded_by_fkey` explicitly, matching every other
+constraint in the schema.
 
 **M12 is done, all four steps.**
 

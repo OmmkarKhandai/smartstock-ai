@@ -22,6 +22,11 @@
  * level equal to the sum of its own transactions. Nobody standing at a
  * counter should have to know that, so the negation happens here, once,
  * on the way out.
+ *
+ * **Recent sales say who served them** (M13 step 3). The name is
+ * resolved by the API rather than looked up here on purpose: GET /users
+ * is admin/manager only, and the person standing at the counter is
+ * usually STAFF, so this screen could fetch an id and never a name.
  */
 
 import { useState } from 'react'
@@ -229,7 +234,7 @@ export function Sell({
         ) : sales.length === 0 ? (
           <Empty>No sales recorded yet.</Empty>
         ) : (
-          <Table head={['When', 'Product', 'Amount', 'Taken']}>
+          <Table head={['When', 'Product', 'Amount', 'Taken', 'Served by']}>
             {sales.map((sale) => {
               const item = productById.get(sale.product_id)
               // Ledger quantities are signed, so a sale is negative.
@@ -249,6 +254,12 @@ export function Sell({
                     ) : (
                       formatMoney(sold * sale.unit_price, currency)
                     )}
+                  </td>
+                  <td className="px-3 py-2 text-slate-600">
+                    {/* Blank, not "Unknown": rows predating the column
+                        were served by someone, and the ledger simply did
+                        not write it down. */}
+                    {sale.recorded_by_name ?? <span className="text-slate-400">—</span>}
                   </td>
                 </tr>
               )

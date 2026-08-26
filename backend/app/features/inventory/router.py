@@ -165,6 +165,12 @@ def create_transaction(
         type=payload.type,
         quantity=payload.quantity,
         unit_price=unit_price,
+        # Stamped from the token, never from the payload. Letting a
+        # caller name the author of a ledger row would make the field
+        # worth less than nothing: an insert-only record that anyone can
+        # sign with somebody else's name is worse than no record of who
+        # served, because it looks like evidence.
+        recorded_by=user.id,
         # Omitted means "happening now"; the column's server default
         # would do the same, but being explicit keeps the returned row
         # populated without a second round trip.
@@ -252,6 +258,9 @@ def list_transactions(
     storage_position_id: uuid.UUID | None = None,
     product_id: uuid.UUID | None = None,
     type: TransactionType | None = None,
+    recorded_by: uuid.UUID | None = Query(
+        default=None, description="Only transactions recorded by this user."
+    ),
     since: datetime.datetime | None = Query(
         default=None, description="Only transactions that occurred at or after this time."
     ),
@@ -282,6 +291,8 @@ def list_transactions(
         query = query.filter(Transaction.product_id == product_id)
     if type is not None:
         query = query.filter(Transaction.type == type)
+    if recorded_by is not None:
+        query = query.filter(Transaction.recorded_by == recorded_by)
     if since is not None:
         query = query.filter(Transaction.occurred_at >= since)
     if until is not None:

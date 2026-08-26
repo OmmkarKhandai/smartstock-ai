@@ -61,6 +61,16 @@ class TransactionRead(BaseModel):
     unit_price: Price | None
     occurred_at: datetime.datetime
     created_at: datetime.datetime
+    # Who recorded it.  NULL on rows written before the ledger tracked
+    # this, which is not the same as nobody having served them.
+    recorded_by: uuid.UUID | None = None
+    # The name to print beside the row, resolved server-side because
+    # GET /users is admin/manager only and the person reading the sale
+    # screen is usually STAFF — they could see an id and never a name.
+    # Falls back to the email when a user has no full_name recorded.
+    # Read straight off Transaction.recorded_by_name, which is a plain
+    # property on the model rather than a column.
+    recorded_by_name: str | None = None
 
 
 class DailyTakingsRead(BaseModel):
