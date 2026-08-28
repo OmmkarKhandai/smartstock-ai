@@ -95,7 +95,23 @@ async function request<T>(
     let detail = `Request failed (${response.status})`
     try {
       const body = await response.json()
-      if (typeof body.detail === 'string') detail = body.detail
+      if (typeof body.detail === 'string') {
+        detail = body.detail
+      } else if (Array.isArray(body.detail)) {
+        // FastAPI returns validation errors as a list of objects, not a
+        // string, so every 422 used to read "Request failed (422)" — the
+        // server's actual explanation was fetched and then thrown away.
+        const messages = body.detail
+          .map((item: { msg?: unknown }) =>
+            typeof item?.msg === 'string'
+              ? // Pydantic prefixes its own custom errors with
+                // "Value error, ", which is noise to the person reading.
+                item.msg.replace(/^Value error,\s*/, '')
+              : '',
+          )
+          .filter(Boolean)
+        if (messages.length > 0) detail = messages.join('. ')
+      }
     } catch {
       // A non-JSON error body is not worth crashing over.
     }
@@ -148,8 +164,24 @@ export const api = {
   // rather than a local variable being set to null.
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
 
+  // Ends every other session for this account, so the browser is left
+  // holding fresh cookies the server set on this response. Nothing to
+  // store here — the reply's token is for machine clients.
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ access_token: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    }),
+
   me: () => request<User>('/auth/me'),
   tenant: () => request<Tenant>('/tenants/me'),
+  // Admin only. `timezone` decides which day a sale counts towards, so
+  // it changes a number every person in the tenant reads.
+  updateTenant: (body: { name?: string; currency?: string; timezone?: string }) =>
+    request<Tenant>('/tenants/me', { method: 'PATCH', body: JSON.stringify(body) }),
 
   // --- sites ---
   sites: () => request<Site[]>('/sites'),

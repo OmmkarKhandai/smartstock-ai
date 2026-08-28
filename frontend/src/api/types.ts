@@ -43,6 +43,9 @@ export interface Tenant {
   business_type: BusinessType
   // How to print an amount. Nothing converts between currencies.
   currency: string
+  // Which day a sale counts towards. An IANA name ("Asia/Kolkata"), not
+  // an offset -- an offset is wrong twice a year wherever clocks change.
+  timezone: string
   created_at: string
   updated_at: string
 }

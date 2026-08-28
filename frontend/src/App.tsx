@@ -4,6 +4,7 @@ import type { Tenant, User } from './api/types'
 import type { BusinessProfile } from './businessProfile'
 import { profileFor } from './businessProfile'
 import { Button } from './components/ui'
+import { Account } from './pages/Account'
 import { Alerts } from './pages/Alerts'
 import { Catalogue } from './pages/Catalogue'
 import { Dashboard } from './pages/Dashboard'
@@ -23,6 +24,7 @@ type Tab =
   | 'sell'
   | 'procurement'
   | 'alerts'
+  | 'account'
 
 // Two of these read differently per business — a kirana shop has store
 // areas in shops, a vending operator has machines on sites — so the
@@ -38,6 +40,9 @@ const tabsFor = (profile: BusinessProfile): { id: Tab; label: string }[] => [
   { id: 'sell', label: 'Sell' },
   { id: 'procurement', label: 'Procurement' },
   { id: 'alerts', label: 'Alerts' },
+  // 'account' is deliberately not here. The main nav is the day's work;
+  // changing a password is a once-a-year errand and reached from the
+  // header instead, where the person's own name already is.
 ]
 
 export default function App() {
@@ -103,18 +108,23 @@ export default function App() {
               {tenant?.name ?? '—'} · {user.email} · {user.role}
             </p>
           </div>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              // Fire and forget: the cookie is cleared server-side, and
-              // the user should not be held on a page they asked to
-              // leave if that request is slow.
-              void api.logout().catch(() => undefined)
-              setUser(null)
-            }}
-          >
-            Sign out
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={() => setTab('account')}>
+              Account
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                // Fire and forget: the cookie is cleared server-side, and
+                // the user should not be held on a page they asked to
+                // leave if that request is slow.
+                void api.logout().catch(() => undefined)
+                setUser(null)
+              }}
+            >
+              Sign out
+            </Button>
+          </div>
         </div>
         <nav className="mx-auto flex max-w-6xl gap-1 px-4">
           {tabsFor(profile).map((option) => (
@@ -148,6 +158,9 @@ export default function App() {
         {tab === 'sell' && <Sell profile={profile} currency={currency} />}
         {tab === 'procurement' && <Procurement />}
         {tab === 'alerts' && <Alerts profile={profile} />}
+        {tab === 'account' && (
+          <Account user={user} tenant={tenant} onTenantChange={setTenant} />
+        )}
       </main>
     </div>
   )
