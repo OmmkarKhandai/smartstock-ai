@@ -12,6 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 from app.core.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 from app.core.money import DEFAULT_CURRENCY
+from app.core.timezones import DEFAULT_TIMEZONE, MAX_TIMEZONE_LENGTH
 
 
 class BusinessType(str, enum.Enum):
@@ -57,4 +58,18 @@ class Tenant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # one it is.
     currency: Mapped[str] = mapped_column(
         String(3), nullable=False, default=DEFAULT_CURRENCY
+    )
+
+    # Which day a sale belongs to (M15 step 2). An IANA name — the
+    # "Asia/Kolkata" kind, not a "+05:30" offset — because an offset is
+    # wrong twice a year anywhere that observes daylight saving, and a
+    # takings report that silently shifts by an hour each spring is
+    # worse than one that is honestly in UTC.
+    #
+    # Defaults to UTC, which is exactly what the report did before this
+    # column existed. That is the point: every tenant keeps the behaviour
+    # it already had until someone deliberately sets their own zone, so
+    # this change cannot move a number under anyone's feet.
+    timezone: Mapped[str] = mapped_column(
+        String(MAX_TIMEZONE_LENGTH), nullable=False, default=DEFAULT_TIMEZONE
     )

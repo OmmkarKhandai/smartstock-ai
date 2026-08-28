@@ -14,13 +14,17 @@ So `takings` is NULL whenever `unpriced_sales` is above zero, and the
 count and units of those sales are returned alongside so the caller can
 say *why*. Zero is left alone: a free item is a real price.
 
-**Days are UTC calendar days, and quiet days are still returned.**
-`occurred_at` is stored as naive UTC, so a day is a plain `date_trunc`
-with no timezone conversion. Every day in the window comes back even if
-nothing sold, because an absent row and a zero row are different claims
-and the caller cannot tell them apart from a gap in a list. Presenting
-these in a shopkeeper's own timezone is a real question, and it belongs
-with a `tenants.timezone` column rather than a guess made per request.
+**Days are the tenant's own calendar days, and quiet days are still
+returned.** They were UTC days until M15 step 2, which for a shop in
+India cut the day at 05:30 local — the last two hours of Monday's trade
+landed on Tuesday and no total ever matched the till. `occurred_at` is
+stored as naive UTC, so both the window bounds and the grouping convert
+through `tenants.timezone`; a tenant that never sets one still gets UTC,
+so the change moved nothing for anyone who had not asked it to.
+
+Every day in the window comes back even if nothing sold, because an
+absent row and a zero row are different claims and the caller cannot
+tell them apart from a gap in a list.
 
 **Aggregation happens in Postgres.** A year of sales for a busy shop is
 far more rows than a report needs to move into Python to add up.
@@ -29,6 +33,7 @@ far more rows than a report needs to move into Python to add up.
 import datetime
 import decimal
 import uuid
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, func
@@ -55,31 +60,61 @@ MAX_DAYS = 366
 CENT = decimal.Decimal(1).scaleb(-DECIMAL_PLACES)
 
 
+def _local_midnight_as_utc(day: datetime.date, zone: str) -> datetime.datetime:
+    """Midnight on `day` in `zone`, expressed as naive UTC.
+
+    `occurred_at` is a naive UTC column, so the window bounds have to be
+    naive UTC too. Building them from a local date means going through an
+    aware datetime and dropping the tzinfo at the end — the same
+    convert-then-strip the revocation service does, and for the same
+    reason: the comparison must not depend on the database server's own
+    timezone setting.
+    """
+    local = datetime.datetime.combine(day, datetime.time.min, tzinfo=ZoneInfo(zone))
+    return local.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+
+
 @router.get("/takings/daily", response_model=list[DailyTakingsRead])
 def daily_takings(
     days: int = Query(default=DEFAULT_DAYS, ge=1, le=MAX_DAYS),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[DailyTakingsRead]:
-    """Sales totals per UTC calendar day, most recent day first.
+    """Sales totals per calendar day in the tenant's timezone, newest first.
 
     Open to STAFF, like every other read in the tenant. Someone running
     the counter can already see each sale in the ledger; adding them up
     reveals nothing the ledger does not.
+
+    **Days are the shop's own days** as of M15 step 2. Until then they
+    were UTC days, which for a kirana shop in India cut the day at half
+    past five in the morning — so the last two hours of Monday's trade
+    appeared on Tuesday, and no total ever matched the till. A tenant
+    that has not set a timezone still gets UTC, so nothing moved for
+    anyone who had not asked it to.
     """
-    currency = db.query(Tenant.currency).filter(Tenant.id == user.tenant_id).scalar()
-
-    today = datetime.datetime.now(datetime.timezone.utc).date()
-    first_day = today - datetime.timedelta(days=days - 1)
-    # Naive bounds, because occurred_at is a naive UTC column. Comparing
-    # it against an aware datetime would make Postgres apply the server's
-    # own timezone and quietly shift the window.
-    window_start = datetime.datetime.combine(first_day, datetime.time.min)
-    window_end = datetime.datetime.combine(
-        today + datetime.timedelta(days=1), datetime.time.min
+    tenant = (
+        db.query(Tenant.currency, Tenant.timezone)
+        .filter(Tenant.id == user.tenant_id)
+        .one()
     )
+    currency, zone = tenant.currency, tenant.timezone
 
-    day = func.date_trunc("day", Transaction.occurred_at).label("day")
+    today = datetime.datetime.now(ZoneInfo(zone)).date()
+    first_day = today - datetime.timedelta(days=days - 1)
+    # The window is built in the tenant's zone and then converted back to
+    # UTC, because `occurred_at` is a naive UTC column. Midnight local is
+    # not midnight UTC, and comparing against local-midnight-as-naive
+    # would slide the whole window by the offset.
+    window_start = _local_midnight_as_utc(first_day, zone)
+    window_end = _local_midnight_as_utc(today + datetime.timedelta(days=1), zone)
+
+    # Postgres does the same conversion for the grouping: label the naive
+    # column as UTC, convert to the tenant's zone, then truncate. Doing
+    # it here rather than in Python keeps a year of sales in the database
+    # instead of moving them across the wire to be bucketed.
+    local_occurred_at = func.timezone(zone, func.timezone("UTC", Transaction.occurred_at))
+    day = func.date_trunc("day", local_occurred_at).label("day")
     unpriced = Transaction.unit_price.is_(None)
     # Sale quantities are negative — they are signed deltas, which is what
     # keeps a stock level equal to the sum of its own transactions. A

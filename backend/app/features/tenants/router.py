@@ -50,6 +50,8 @@ def update_own_tenant(
         tenant.business_type = payload.business_type
     if payload.currency is not None:
         tenant.currency = payload.currency
+    if payload.timezone is not None:
+        tenant.timezone = payload.timezone
     db.commit()
     db.refresh(tenant)
     return tenant
