@@ -21,7 +21,7 @@ vision. **All hardware is simulated — there are no physical devices.**
 smartstock-ai/            <- the actual git repo (this folder)
   backend/                FastAPI app (feature-based)
     app/
-      core/               config + database connection + Base + mixins
+      core/               config + database + Base + mixins + money/quantity/timezones
       features/<feature>/ one folder per feature (models/schemas/router)
     alembic/               migration environment (env.py, versions/)
     tests/                pytest tests
@@ -135,7 +135,83 @@ See `docs/adr/` for the full reasoning behind these rules.
 `M8` procurement + computer vision · `M9` frontend · `M10` production ·
 `M11` manual shops (weights · tracking mode · staleness · estimation) ·
 `M12` money (prices · takings) · `M13` the counter (onboarding · selling) ·
-`M14` the production tail (revocation · publishing images · log shipping)
+`M14` the production tail (revocation · publishing images · log shipping) ·
+`M15` the account and the shop's own day (password change · tenant timezone)
+
+**M15 is done, both steps.** Two things a real shop noticed missing.
+
+1. **You can change your own password.** Until now a password was set
+   once, by an admin creating the account, and never changed by anyone —
+   `UserUpdate` had no password field and no endpoint existed. Someone
+   who suspected theirs was known had no way to act on it.
+
+**`POST /auth/change-password` ends every session the account has**, not
+just the caller's current one. A password changed *because* it leaked
+has to invalidate the sessions that leak may have opened, or the change
+is theatre.
+
+**That needed a second mechanism, not a bigger denylist.** M14's
+`revoked_tokens` names one token, which is exactly right for logging out
+of a laptop without signing the same person out of the till. "Every
+token for this account" cannot be expressed that way without a row per
+issued token — the session table the denylist exists to avoid. So
+`users.sessions_valid_from` holds one nullable timestamp, and
+`get_current_user` refuses any token whose `iat` predates it. One
+column, no row per login, and no session can be missed.
+
+**The cutoff is truncated to the whole second on purpose.** A JWT stores
+`iat` as integer seconds, so a token minted at 12:00:00.8 claims
+12:00:00. An untruncated cutoff of 12:00:00.5 would refuse a token
+issued *after* it — including the fresh one the endpoint hands back,
+logging the caller out by their own action.
+
+**The current password is required even though the caller is already
+authenticated.** A bearer token is not the same evidence as knowing the
+password: someone holding a token taken through XSS could otherwise set
+a new one, sign the real owner out everywhere, and keep the account.
+
+2. **Takings are the shop's own days.** They were UTC calendar days,
+   which for a kirana shop in India cuts the day at 05:30 local — the
+   last two hours of Monday's trade were reported on Tuesday, and no
+   total ever matched the till. This was named in M12 as the deliberate
+   next step, and this is it.
+
+**`tenants.timezone` holds an IANA name, never an offset.** "Asia/Kolkata",
+not "+05:30". An offset is a fact about one instant, not a place:
+anywhere observing daylight saving changes offset twice a year, so a
+report pinned to one would slide by an hour each spring and produce two
+days that overlap. `app/core/timezones.py` is the single definition, a
+sibling of `money.py` and `quantity.py` for the same reason.
+
+**Backfilled to UTC, which is exactly what the report already did.** So
+no existing tenant's numbers moved until someone deliberately set their
+own zone. Backfilling to Asia/Kolkata would have been the more useful
+default for this project's likely users *and* would have silently
+restated every historical day's takings, which is not a migration's
+decision to make.
+
+**Both the window bounds and the grouping convert**, and the grouping
+converts in Postgres (`timezone(zone, timezone('UTC', occurred_at))`) so
+a year of sales is still bucketed in the database rather than shipped to
+Python. Converting only one of the two would have produced a report
+whose edges disagreed with its own buckets.
+
+**Two frontend gaps closed with it**, because M13's lesson was that a
+feature in the API and nowhere in the interface is a gap. There is now
+an Account page (password change, and the timezone for admins) reached
+from the header rather than the main nav, since it is a once-a-year
+errand and the nav is the day's work. And `api/client.ts` now renders
+FastAPI's *validation* errors: `detail` is a list of objects for a 422,
+the client only handled the string form, so every validation message the
+server sent was fetched and thrown away — every 422 in the whole app
+read "Request failed (422)".
+
+**The trap, for the fifth time:** autogenerate emitted
+`add_column(..., nullable=False)` with no server default for
+`tenants.timezone`, which fails the moment any tenant already exists —
+and they do. Add nullable, backfill, then tighten, the same three steps
+`tenants.currency` needed in M12. Verified by inserting a tenant, rolling
+back, and migrating up again rather than by reading it and hoping.
 
 **M14 is done, all three steps.**
 
@@ -408,7 +484,7 @@ and the rate could be scaled by it.
 
 **Do not add features or dependencies beyond the current milestone.**
 
-## Current status — M14, all milestones complete
+## Current status — M15, all milestones complete
 Phase 0 (design) complete: schema locked, ADR-001 and ADR-002 committed.
 
 **M1 (project skeleton) is done.** What now exists:
@@ -811,7 +887,7 @@ and resolving an alert moved it from open to resolved. See
 ### Test counts
 | Suite | Tests | Needs | Interpreter |
 |---|---|---|---|
-| `backend` | 388 | a real Postgres, by design | WSL |
+| `backend` | 409 | a real Postgres, by design | WSL |
 | `simulator` | 53 | nothing | WSL |
 | `ml` | 111 | nothing | WSL |
 | `vision` | 14 | nothing (a camera only at runtime) | **Windows** |
@@ -833,9 +909,11 @@ and resolving an alert moved it from open to resolved. See
 - **Autogenerated migrations need reading.** Alembic missed a CHECK
   constraint in M4, would have stamped all history at deploy time in M6,
   left orphaned enum types in M8 — the last only breaking on the
-  *second* run — and in M13 emitted an unnamed foreign key whose
-  downgrade had nothing to drop. Always test upgrade → downgrade →
-  upgrade.
+  *second* run — in M13 emitted an unnamed foreign key whose downgrade
+  had nothing to drop, and in M15 emitted a NOT NULL column with no
+  backfill, which fails on any database that already has rows. Five
+  times now. Always test upgrade → downgrade → upgrade, and test it
+  against a table with data in it, not an empty one.
 - **Emitting telemetry is not collecting it.** The app wrote structured
   logs and served `/metrics` from M10 and nothing gathered either until
   M14, which is indistinguishable from not having them at the one moment
