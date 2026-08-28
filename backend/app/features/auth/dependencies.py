@@ -7,6 +7,7 @@ and hand me the matching user". The endpoint body then never has to
 think about authentication.
 """
 
+import datetime
 import secrets
 import uuid
 from collections.abc import Callable
@@ -151,6 +152,23 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise _UNAUTHORISED
+
+    # Was every token for this account invalidated after this one was
+    # issued? Set by a password change, so a stolen token dies with the
+    # password it was minted under. See service.revoke_all_sessions.
+    #
+    # No clock-skew leeway here, unlike the signature check. Both
+    # timestamps are written by this same server, so there is no skew to
+    # forgive — and forgiving 30 seconds of it would keep a token alive
+    # that a password change was meant to kill.
+    if user.sessions_valid_from is not None:
+        issued_at = claims.get("iat")
+        if not isinstance(issued_at, int):
+            raise _UNAUTHORISED
+        if issued_at < user.sessions_valid_from.replace(
+            tzinfo=datetime.timezone.utc
+        ).timestamp():
+            raise _UNAUTHORISED
 
     # Every log line for the rest of this request carries the tenant, so
     # "what went wrong for this customer" is a search rather than an

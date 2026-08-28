@@ -33,6 +33,31 @@ def _naive_utc(moment: datetime.datetime) -> datetime.datetime:
     return moment.astimezone(datetime.timezone.utc).replace(tzinfo=None)
 
 
+def revoke_all_sessions(
+    db: Session, user, now: datetime.datetime | None = None
+) -> datetime.datetime:
+    """Refuse every token this user already holds. Returns the cutoff.
+
+    Stamps `users.sessions_valid_from`, which `get_current_user` checks
+    each token's `iat` against. That is the whole mechanism: no row per
+    session, and no way for one to be missed.
+
+    **Truncated to the whole second on purpose.** A JWT stores `iat` as
+    an integer number of seconds, so a token minted at 12:00:00.8 claims
+    12:00:00. Comparing that against an untruncated cutoff of 12:00:00.5
+    would refuse a token issued *after* the cutoff — including the fresh
+    one handed back by the endpoint doing the revoking, which would log
+    the caller out of the very request they made. Truncating means a
+    token issued in the same second survives; that one-second window is
+    the cost, and it is far cheaper than the alternative.
+    """
+    moment = now or datetime.datetime.now(datetime.timezone.utc)
+    cutoff = _naive_utc(moment).replace(microsecond=0)
+    user.sessions_valid_from = cutoff
+    db.commit()
+    return cutoff
+
+
 def is_revoked(db: Session, jti: str) -> bool:
     """Has this exact token been revoked?
 

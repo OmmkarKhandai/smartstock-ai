@@ -36,6 +36,21 @@ class LoginRequest(BaseModel):
     tenant_id: uuid.UUID | None = None
 
 
+class ChangePasswordRequest(BaseModel):
+    """Changing your own password (M15).
+
+    `current_password` is required even though the caller already proved
+    who they are. A bearer token is not the same evidence as knowing the
+    password: someone holding a token taken through XSS could otherwise
+    set a new password, sign the real owner out of every session, and
+    keep the account. Asking for the old one means a stolen token alone
+    is not enough to take an account over.
+    """
+
+    current_password: str
+    new_password: str = _PASSWORD
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

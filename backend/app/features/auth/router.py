@@ -22,8 +22,13 @@ from app.features.auth.dependencies import (
     get_current_user,
     read_token,
 )
-from app.features.auth.service import purge_expired_revocations, revoke
+from app.features.auth.service import (
+    purge_expired_revocations,
+    revoke,
+    revoke_all_sessions,
+)
 from app.features.auth.schemas import (
+    ChangePasswordRequest,
     LoginRequest,
     SignupRequest,
     SignupResponse,
@@ -174,6 +179,48 @@ def logout(
     # The one moment new garbage appears is the one moment it is swept.
     # See purge_expired_revocations for why this is not a cron job.
     purge_expired_revocations(db)
+
+
+@router.post("/change-password", response_model=TokenResponse)
+def change_password(
+    payload: ChangePasswordRequest,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """Change your own password, ending every other session.
+
+    Until M15 a password could be set once, by an admin creating the
+    account, and never changed by anyone — so a shopkeeper who suspected
+    their password was known had no way to act on it.
+
+    **Every existing session dies, including this caller's other ones.**
+    Changing a password because it leaked has to invalidate the sessions
+    that leak may have opened, or the change is theatre. That is one
+    stamp on `users.sessions_valid_from` rather than a row per session —
+    see `service.revoke_all_sessions`.
+
+    **A fresh token comes back**, so the person who just typed their new
+    password is not immediately logged out by their own action. It is
+    minted after the cutoff is stamped, which is the order that matters:
+    minted first, it would predate the cutoff and be dead on arrival.
+    """
+    if not verify_password(payload.current_password, user.hashed_password):
+        # The same 401 login gives, and deliberately no hint about which
+        # half was wrong.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="current password is incorrect",
+        )
+
+    user.hashed_password = hash_password(payload.new_password)
+    # Stamped before the new token is minted, so the new token's `iat`
+    # lands on or after the cutoff rather than before it.
+    revoke_all_sessions(db, user)
+
+    token = create_access_token(user.id, user.tenant_id, user.role.value)
+    set_session_cookies(response, token)
+    return TokenResponse(access_token=token)
 
 
 @router.get("/me", response_model=UserRead)
